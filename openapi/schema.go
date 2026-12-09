@@ -108,7 +108,40 @@ func (r *registry) structSchema(t reflect.Type) *Schema {
 	return &Schema{Ref: "#/components/schemas/" + safeName}
 }
 
+// envelopeSchema registers the envelope template with its Data placeholder
+// replaced by payload, named like the equivalent generic instantiation
+// (SuccessResponse[openapi.Data] + Todo -> SuccessResponse_Todo).
+func (r *registry) envelopeSchema(template, payload reflect.Type) *Schema {
+	name := template.Name()
+	if open := strings.IndexByte(name, '['); open >= 0 {
+		name = name[:open]
+	}
+	safeName := name + "_" + sanitizeTypeArg(payload.String())
+	ref := &Schema{Ref: "#/components/schemas/" + safeName}
+
+	r.mu.Lock()
+	if _, already := r.schemas[safeName]; already {
+		r.mu.Unlock()
+		return ref
+	}
+	r.mu.Unlock()
+
+	s := r.buildStructFieldsWith(template, map[reflect.Type]reflect.Type{dataType: payload})
+
+	r.mu.Lock()
+	r.schemas[safeName] = s
+	r.mu.Unlock()
+
+	return ref
+}
+
 func (r *registry) buildStructFields(t reflect.Type) *Schema {
+	return r.buildStructFieldsWith(t, nil)
+}
+
+// buildStructFieldsWith builds a struct schema, replacing field types found
+// in subst (directly or behind a pointer or slice).
+func (r *registry) buildStructFieldsWith(t reflect.Type, subst map[reflect.Type]reflect.Type) *Schema {
 	s := &Schema{
 		Type:       "object",
 		Properties: make(map[string]*Schema),
@@ -127,7 +160,7 @@ func (r *registry) buildStructFields(t reflect.Type) *Schema {
 				ft = ft.Elem()
 			}
 			if ft.Kind() == reflect.Struct {
-				embedded := r.buildStructFields(ft)
+				embedded := r.buildStructFieldsWith(ft, subst)
 				maps.Copy(s.Properties, embedded.Properties)
 				s.Required = append(s.Required, embedded.Required...)
 			}
@@ -139,7 +172,7 @@ func (r *registry) buildStructFields(t reflect.Type) *Schema {
 			continue
 		}
 
-		propSchema := r.schemaFor(field.Type)
+		propSchema := r.schemaFor(substitute(field.Type, subst))
 
 		applyFieldTags(propSchema, field)
 
@@ -314,6 +347,8 @@ var wellKnownSchemas = map[string]*Schema{
 	"net/url.URL":              {Type: "string", Format: "uri"},
 	"net.IP":                   {Type: "string", Format: "ipv4"},
 	"encoding/json.RawMessage": {},
+	// Since Go 1.26, json.RawMessage is an alias of jsontext.Value.
+	"encoding/json/jsontext.Value": {},
 
 	// github.com/google/uuid
 	"github.com/google/uuid.UUID": {Type: "string", Format: "uuid"},
@@ -440,4 +475,24 @@ func parseExampleValue(raw string, kind reflect.Kind) any {
 		}
 	}
 	return raw
+}
+
+func substitute(t reflect.Type, subst map[reflect.Type]reflect.Type) reflect.Type {
+	if len(subst) == 0 {
+		return t
+	}
+	if to, ok := subst[t]; ok {
+		return to
+	}
+	switch t.Kind() {
+	case reflect.Pointer:
+		if e := substitute(t.Elem(), subst); e != t.Elem() {
+			return reflect.PointerTo(e)
+		}
+	case reflect.Slice:
+		if e := substitute(t.Elem(), subst); e != t.Elem() {
+			return reflect.SliceOf(e)
+		}
+	}
+	return t
 }

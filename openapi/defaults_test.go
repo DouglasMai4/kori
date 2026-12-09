@@ -1,0 +1,140 @@
+package openapi
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/douglasmai4/kori"
+	"github.com/go-chi/chi/v5"
+)
+
+type envSuccess[T any] struct {
+	Success bool `json:"success"`
+	Data    T    `json:"data"`
+}
+
+type envError struct {
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+}
+
+type todo struct {
+	ID int `json:"id"`
+}
+
+func noop(w http.ResponseWriter, r *http.Request) error { return nil }
+
+func TestDefaults_Precedence(t *testing.T) {
+	s := NewSpec(Config{})
+	s.SetDefaultResponses(map[int]any{500: nil, 401: &createReq{}})
+	r := chi.NewRouter()
+	g := kori.With(r,
+		s.Responses(map[int]any{401: nil, 403: nil}),
+		s.Security(Require("bearer")),
+	)
+	kori.GET(g, "/a", noop, s.Route(RouteConfig{Responses: map[int]any{403: &createResp{}}}))
+	kori.GET(r, "/b", noop, s.Route(RouteConfig{}))
+	kori.GET(g, "/c", noop, s.Route(RouteConfig{NoSecurity: true}))
+
+	a := s.paths["/a"]["get"]
+	for _, code := range []string{"500", "401", "403"} {
+		if a.Responses[code] == nil {
+			t.Fatalf("/a missing response %s", code)
+		}
+	}
+	if a.Responses["401"].Content != nil {
+		t.Error("group 401 (nil body) should override global 401 body")
+	}
+	if a.Responses["403"].Content == nil {
+		t.Error("route 403 body should override group 403")
+	}
+	if len(a.Security) != 1 || a.Security[0]["bearer"] == nil {
+		t.Errorf("/a Security = %v, want bearer", a.Security)
+	}
+
+	b := s.paths["/b"]["get"]
+	if b.Responses["403"] != nil || b.Responses["500"] == nil || b.Security != nil {
+		t.Errorf("/b should only get global defaults, got %v / %v", b.Responses, b.Security)
+	}
+	if c := s.paths["/c"]["get"]; c.Security == nil || len(c.Security) != 0 {
+		t.Errorf("/c NoSecurity should win, got %v", c.Security)
+	}
+}
+
+func TestDefaults_GroupsDoNotShareState(t *testing.T) {
+	s := NewSpec(Config{})
+	r := chi.NewRouter()
+	base := kori.With(r, s.Responses(map[int]any{401: nil}))
+	_ = kori.With(base, s.Responses(map[int]any{403: nil}))
+	kori.GET(base, "/x", noop, s.Route(RouteConfig{}))
+	if s.paths["/x"]["get"].Responses["403"] != nil {
+		t.Error("child group defaults leaked into parent")
+	}
+}
+
+func TestEnvelope_WrapsSuccessAndErrors(t *testing.T) {
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(envSuccess[Data]{})
+	s.SetErrorEnvelope(&envError{})
+
+	op := s.buildOperation("GET", "/todos", RouteConfig{Responses: map[int]any{
+		200: []todo{},
+		201: &todo{},
+		204: nil,
+		401: nil,
+		404: &createResp{},
+	}})
+
+	ref := func(code string) string { return op.Responses[code].Content["application/json"].Schema.Ref }
+	if got := ref("200"); got != "#/components/schemas/envSuccess_ListTodo" {
+		t.Errorf("200 ref = %q", got)
+	}
+	if got := ref("201"); got != "#/components/schemas/envSuccess_todo" {
+		t.Errorf("201 ref = %q", got)
+	}
+	if op.Responses["204"].Content != nil {
+		t.Error("204 nil body should have no content")
+	}
+	if got := ref("401"); got != "#/components/schemas/envError" {
+		t.Errorf("401 ref = %q", got)
+	}
+	if got := ref("404"); got != "#/components/schemas/createResp" {
+		t.Errorf("404 explicit body ref = %q", got)
+	}
+
+	list := s.reg.schemas["envSuccess_ListTodo"]
+	if list == nil || list.Properties["data"].Type != "array" ||
+		list.Properties["data"].Items.Ref != "#/components/schemas/todo" {
+		t.Errorf("envSuccess_ListTodo data = %+v", list)
+	}
+	if list.Properties["success"] == nil {
+		t.Error("envelope should keep its other fields")
+	}
+}
+
+func TestEnvelope_Raw(t *testing.T) {
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(envSuccess[Data]{})
+	op := s.buildOperation("GET", "/health", RouteConfig{Responses: map[int]any{200: Raw(&todo{})}})
+	if got := op.Responses["200"].Content["application/json"].Schema.Ref; got != "#/components/schemas/todo" {
+		t.Errorf("Raw ref = %q, want todo", got)
+	}
+}
+
+func TestEnvelope_NameMatchesGenericInstantiation(t *testing.T) {
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(envSuccess[Data]{})
+	s.buildOperation("GET", "/a", RouteConfig{Responses: map[int]any{200: &todo{}}})
+	s.buildOperation("GET", "/b", RouteConfig{Responses: map[int]any{400: &envSuccess[todo]{}}})
+	if len(s.reg.schemas) != 2 { // envSuccess_todo + todo
+		t.Errorf("schemas = %v, want envelope and generic to share a name", keys(s.reg.schemas))
+	}
+}
+
+func keys[M ~map[string]V, V any](m M) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

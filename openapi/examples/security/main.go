@@ -176,8 +176,14 @@ func main() {
 		}),
 	)
 
-	kori.GET(api, "/projects/{id}", getProject(store),
+	// Every route on authed runs bearerAuth and documents its 401,
+	// without repeating either on each route.
+	authed := kori.With(api,
 		kori.Use(bearerAuth),
+		spec.Responses(map[int]any{401: kori.HTTPError{}}),
+	)
+
+	kori.GET(authed, "/projects/{id}", getProject(store),
 		spec.Route(kopenapi.RouteConfig{
 			Summary: "Get project by ID",
 			Tags:    []string{"projects"},
@@ -189,8 +195,7 @@ func main() {
 		}),
 	)
 
-	kori.POST(api, "/projects", createProject(store),
-		kori.Use(bearerAuth),
+	kori.POST(authed, "/projects", createProject(store),
 		spec.Route(kopenapi.RouteConfig{
 			Summary: "Create project",
 			Tags:    []string{"projects"},

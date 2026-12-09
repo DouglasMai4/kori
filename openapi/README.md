@@ -169,12 +169,79 @@ kopenapi.Require("bearer", "apiKey")      // ANY of the listed schemes (OR)
 kopenapi.RequireScopes("oauth", "read")   // OAuth2 with required scopes
 ```
 
+### Group defaults
+
+`kori.With` attaches options to every route registered on a router. Combine it with
+`Responses` and `Security` to declare middleware and its documentation once:
+
+```go
+authed := kori.With(api,
+    kori.Use(authMiddleware),
+    doc.Security(kopenapi.Require("bearer")),
+    doc.Responses(map[int]any{401: nil}), // nil → error envelope, see below
+)
+
+kori.GET(authed, "/me", me, doc.Route(kopenapi.RouteConfig{
+    Responses: map[int]any{200: &User{}},
+}))
+```
+
+Order of precedence: `SetDefaultResponses` (whole spec) < group defaults < `RouteConfig`.
+`RouteConfig.Security` / `NoSecurity` override group security. Groups created with
+`kori.Group` inside `authed` inherit its options.
+
+### Response envelopes
+
+If every response is wrapped in an envelope, declare it once with the `Data` placeholder:
+
+```go
+type SuccessResponse[T any] struct {
+    Success bool `json:"success"`
+    Data    T    `json:"data"`
+}
+
+type ErrorResponse struct {
+    Success bool `json:"success"`
+    Error   struct {
+        Message string `json:"message"`
+        Details any    `json:"details,omitempty"`
+    } `json:"error"`
+}
+
+doc.SetSuccessEnvelope(SuccessResponse[kopenapi.Data]{}) // wraps 2xx bodies
+doc.SetErrorEnvelope(ErrorResponse{})                    // used by 4xx/5xx with a nil body
+doc.SetDefaultResponses(map[int]any{500: nil})
+```
+
+`Responses: map[int]any{200: &Todo{}}` is then documented as `SuccessResponse_Todo`,
+the same name as the `SuccessResponse[Todo]` generic. Wrap a body in `kopenapi.Raw(...)`
+to skip the envelope.
+
+The envelope is only documentation. At runtime, write it with a small helper and an error handler:
+
+```go
+func OK[T any](w http.ResponseWriter, status int, v T) error {
+    return kori.JSON(w, status, SuccessResponse[T]{Success: true, Data: v})
+}
+
+kori.SetErrorHandler(func(w http.ResponseWriter, r *http.Request, err error) {
+    var he *kori.HTTPError
+    if !errors.As(err, &he) {
+        he = kori.InternalServerError("internal server error")
+    }
+    var body ErrorResponse
+    body.Error.Message, body.Error.Details = he.Message, he.Details
+    _ = kori.JSON(w, he.Status, body)
+})
+```
+
 ### Full example
 
 See [`examples/security/main.go`](./examples/security/main.go) — a Projects API with:
 
 - Global bearer auth with a public endpoint (`NoSecurity`)
 - Per-route security override (API key for DELETE)
+- A `kori.With` group sharing bearer auth and its 401 response
 - Bearer and API key scheme definitions
 - Auto-generated security fields in the spec
 

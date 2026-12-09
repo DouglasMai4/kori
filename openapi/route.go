@@ -32,7 +32,7 @@ type RouteConfig struct {
 //	}))
 func (s *Spec) Route(cfg RouteConfig) kori.Option {
 	return func(ri *kori.RouteInfo) {
-		op := s.buildOperation(ri.Method, ri.Pattern, cfg)
+		op := s.buildOperation(ri.Method, ri.Pattern, s.withDefaults(ri, cfg))
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -88,12 +88,7 @@ func (s *Spec) buildOperation(method, pattern string, cfg RouteConfig) *Operatio
 			}
 			resp := &Response{Description: desc}
 
-			if body != nil {
-				t := reflect.TypeOf(body)
-				for t.Kind() == reflect.Pointer {
-					t = t.Elem()
-				}
-				schema := s.reg.schemaFor(t)
+			if schema := s.responseSchema(status, body); schema != nil {
 				resp.Content = map[string]MediaType{
 					"application/json": {Schema: schema},
 				}
@@ -119,4 +114,30 @@ func bodyAllowed(method string) bool {
 		return false
 	}
 	return true
+}
+
+// responseSchema resolves the documented body of a response, applying the
+// success and error envelopes configured on the spec. It returns nil when the
+// response has no body.
+func (s *Spec) responseSchema(status int, body any) *Schema {
+	s.mu.RLock()
+	success, errBody := s.successEnvelope, s.errorEnvelope
+	s.mu.RUnlock()
+
+	if raw, ok := body.(rawBody); ok {
+		body, success = raw.v, nil
+	}
+
+	if body == nil {
+		if status >= 400 && errBody != nil {
+			return s.reg.schemaFor(derefType(reflect.TypeOf(errBody)))
+		}
+		return nil
+	}
+
+	t := derefType(reflect.TypeOf(body))
+	if success != nil && status >= 200 && status < 300 {
+		return s.reg.envelopeSchema(success, t)
+	}
+	return s.reg.schemaFor(t)
 }
