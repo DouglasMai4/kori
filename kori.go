@@ -2,6 +2,7 @@ package kori
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -62,6 +63,8 @@ func register(r chi.Router, method, pattern string, h Handler, opts ...Option) {
 		if pattern == "/" && kr.prefix != "" {
 			fullPattern = kr.prefix
 		}
+		// Group defaults run first so route options can override them.
+		opts = append(slices.Clip(kr.opts), opts...)
 	}
 
 	ri := &RouteInfo{Method: method, Pattern: fullPattern}

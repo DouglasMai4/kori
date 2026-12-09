@@ -369,6 +369,11 @@ kori.DELETE(admin, "/users/{id}", deleteUser)
 // Nested
 v2 := kori.Group(api, "/v2")
 kori.GET(v2, "/users", listUsersV2)
+
+// Default options for every route on a router (same prefix).
+// Route options run after them, and nested groups inherit them.
+authed := kori.With(api, kori.Use(AuthMiddleware))
+kori.GET(authed, "/me", me)
 ```
 
 ---
