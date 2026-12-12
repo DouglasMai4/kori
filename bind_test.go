@@ -2,10 +2,13 @@ package kori
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -332,14 +335,191 @@ func TestBind_CombinesPathQueryHeader(t *testing.T) {
 	}
 }
 
-func TestDecode_NonPointerIsNoop(t *testing.T) {
+func TestBind_InvalidTargetReturnsError(t *testing.T) {
 	type Params struct {
+		Name string `query:"name" json:"name"`
+	}
+
+	var nilPtr *Params
+	targets := map[string]any{
+		"struct value": Params{},
+		"nil pointer":  nilPtr,
+		"non-struct":   new(string),
+		"nil":          nil,
+	}
+
+	binders := map[string]func(*http.Request, any) error{
+		"Bind":      Bind,
+		"BindQuery": BindQuery,
+		"BindPath":  BindPath,
+		"BindJSON":  BindJSON,
+		"BindForm":  BindForm,
+	}
+
+	for bName, bind := range binders {
+		for tName, dst := range targets {
+			t.Run(bName+"/"+tName, func(t *testing.T) {
+				req := httptest.NewRequest("POST", "/?name=x", strings.NewReader(`{"name":"x"}`))
+				if err := bind(req, dst); !errors.Is(err, ErrInvalidBindTarget) {
+					t.Errorf("err = %v, want ErrInvalidBindTarget", err)
+				}
+			})
+		}
+	}
+}
+
+type upperText string
+
+func (u *upperText) UnmarshalText(b []byte) error {
+	if len(b) == 0 {
+		return errors.New("empty")
+	}
+	*u = upperText(strings.ToUpper(string(b)))
+	return nil
+}
+
+func TestBindQuery_TextUnmarshaler(t *testing.T) {
+	type Params struct {
+		Since time.Time   `query:"since" validate:"required"`
+		Until *time.Time  `query:"until"`
+		IP    netip.Addr  `query:"ip"`
+		Code  upperText   `query:"code"`
+		Days  []time.Time `query:"days"`
+	}
+
+	req := httptest.NewRequest("GET", "/?since=2026-01-02T03:04:05Z&until=2026-02-01T00:00:00Z&ip=10.0.0.1&code=abc&days=2026-03-01T00:00:00Z,2026-03-02T00:00:00Z", nil)
+	var p Params
+	if err := BindQuery(req, &p); err != nil {
+		t.Fatalf("BindQuery: %v", err)
+	}
+
+	if want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC); !p.Since.Equal(want) {
+		t.Errorf("Since = %v, want %v", p.Since, want)
+	}
+	if p.Until == nil || !p.Until.Equal(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("Until = %v", p.Until)
+	}
+	if p.IP != netip.MustParseAddr("10.0.0.1") {
+		t.Errorf("IP = %v", p.IP)
+	}
+	if p.Code != "ABC" {
+		t.Errorf("Code = %q, want ABC", p.Code)
+	}
+	if len(p.Days) != 2 || p.Days[1].Day() != 2 {
+		t.Errorf("Days = %v", p.Days)
+	}
+}
+
+func TestBindQuery_TextUnmarshalerSliceKind(t *testing.T) {
+	type Params struct {
+		IP net.IP `query:"ip"`
+	}
+
+	req := httptest.NewRequest("GET", "/?ip=192.168.0.1", nil)
+	var p Params
+	if err := BindQuery(req, &p); err != nil {
+		t.Fatalf("BindQuery: %v", err)
+	}
+	if !p.IP.Equal(net.ParseIP("192.168.0.1")) {
+		t.Errorf("IP = %v", p.IP)
+	}
+}
+
+func TestBindQuery_TextUnmarshalerInvalidReturns400(t *testing.T) {
+	type Params struct {
+		Since time.Time `query:"since"`
+	}
+
+	req := httptest.NewRequest("GET", "/?since=yesterday", nil)
+	var p Params
+	he := asHTTPError(t, BindQuery(req, &p))
+	if he.Status != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", he.Status)
+	}
+	if !strings.Contains(he.Message, "since") {
+		t.Errorf("message = %q, want it to mention the field", he.Message)
+	}
+}
+
+func TestBindQuery_MissingTextUnmarshalerRequired422(t *testing.T) {
+	type Params struct {
+		Since time.Time `query:"since" validate:"required"`
+	}
+
+	req := httptest.NewRequest("GET", "/", nil)
+	var p Params
+	he := asHTTPError(t, BindQuery(req, &p))
+	if he.Status != http.StatusUnprocessableEntity {
+		t.Errorf("status = %d, want 422", he.Status)
+	}
+}
+
+type pagination struct {
+	Page  int `query:"page"`
+	Limit int `query:"limit" validate:"omitempty,max=100"`
+}
+
+type Tracing struct {
+	Trace string `header:"X-Trace-Id"`
+}
+
+func TestBind_EmbeddedStructs(t *testing.T) {
+	type Params struct {
+		pagination
+		*Tracing
+		ID int    `path:"id"`
+		Q  string `query:"q"`
+	}
+
+	r := chi.NewRouter()
+	var captured Params
+	var bindErr error
+	GET(r, "/items/{id}", func(w http.ResponseWriter, req *http.Request) error {
+		bindErr = Bind(req, &captured)
+		return NoContent(w)
+	})
+
+	req := httptest.NewRequest("GET", "/items/3?q=x&page=2&limit=50", nil)
+	req.Header.Set("X-Trace-Id", "t-1")
+	r.ServeHTTP(httptest.NewRecorder(), req)
+
+	if bindErr != nil {
+		t.Fatalf("Bind: %v", bindErr)
+	}
+	if captured.ID != 3 || captured.Q != "x" || captured.Page != 2 || captured.Limit != 50 {
+		t.Errorf("got %+v", captured)
+	}
+	if captured.Tracing == nil || captured.Trace != "t-1" {
+		t.Errorf("Tracing = %+v", captured.Tracing)
+	}
+}
+
+func TestBindQuery_EmbeddedStructValidated(t *testing.T) {
+	type Params struct {
+		pagination
+	}
+
+	req := httptest.NewRequest("GET", "/?limit=500", nil)
+	var p Params
+	he := asHTTPError(t, BindQuery(req, &p))
+	if he.Status != http.StatusUnprocessableEntity {
+		t.Errorf("status = %d, want 422", he.Status)
+	}
+}
+
+func TestBindQuery_EmbeddedTextUnmarshalerWithoutTagIgnored(t *testing.T) {
+	type Params struct {
+		time.Time
 		Name string `query:"name"`
 	}
 
 	req := httptest.NewRequest("GET", "/?name=x", nil)
-	if err := BindQuery(req, Params{}); err != nil {
-		t.Fatalf("expected nil error for non-pointer dst, got %v", err)
+	var p Params
+	if err := BindQuery(req, &p); err != nil {
+		t.Fatalf("BindQuery: %v", err)
+	}
+	if p.Name != "x" || !p.Time.IsZero() {
+		t.Errorf("got %+v", p)
 	}
 }
 

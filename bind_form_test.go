@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBindForm_Scalars(t *testing.T) {
@@ -102,6 +103,28 @@ func newMultipart(t *testing.T, fields map[string]string, files map[string]strin
 	req := httptest.NewRequest("POST", "/", &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	return req, buf.String()
+}
+
+func TestBindForm_TextUnmarshalerAndEmbedded(t *testing.T) {
+	type Contact struct {
+		Email string `form:"email"`
+	}
+	type Form struct {
+		Contact
+		When time.Time `form:"when"`
+	}
+
+	body := strings.NewReader("email=ada%40example.com&when=2026-05-06T07:08:09Z")
+	req := httptest.NewRequest("POST", "/", body)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	var f Form
+	if err := BindForm(req, &f); err != nil {
+		t.Fatalf("BindForm: %v", err)
+	}
+	if f.Email != "ada@example.com" || !f.When.Equal(time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)) {
+		t.Errorf("got %+v", f)
+	}
 }
 
 func TestBindMultipart_ValuesAndSingleFile(t *testing.T) {
