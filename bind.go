@@ -1,7 +1,9 @@
 package kori
 
 import (
+	"encoding"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"reflect"
@@ -11,6 +13,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 )
+
+// ErrInvalidBindTarget is returned when the Bind destination is not a non-nil pointer to a struct.
+var ErrInvalidBindTarget = errors.New("kori: bind target must be a non-nil pointer to a struct")
 
 var maxBodyBytes atomic.Int64
 
@@ -65,6 +70,10 @@ func BindHeader(r *http.Request, dst any) error {
 // Returns a 413 HTTPError if the body exceeds the limit and a 422 HTTPError
 // on validation failure.
 func BindJSON(r *http.Request, dst any) error {
+	if _, err := bindTarget(dst); err != nil {
+		return err
+	}
+
 	if r.Body == nil || r.Body == http.NoBody {
 		return validateStruct(dst)
 	}
@@ -111,101 +120,171 @@ func Bind(r *http.Request, dst any) error {
 	return validateStruct(dst)
 }
 
+type source struct {
+	tag       string
+	errPrefix string
+	get       func(key string) (string, bool)
+	values    func(key string) []string
+}
+
 func decodePath(r *http.Request, dst any) error {
-	return decodeStruct(dst, func(tag, _ string) (string, bool) {
-		v := chi.URLParam(r, tag)
-		return v, v != ""
-	}, nil, "path")
+	return decodeStruct(dst, source{
+		tag:       "path",
+		errPrefix: "invalid path param: ",
+		get: func(key string) (string, bool) {
+			v := chi.URLParam(r, key)
+			return v, v != ""
+		},
+	})
 }
 
 func decodeQuery(r *http.Request, dst any) error {
 	q := r.URL.Query()
-	return decodeStruct(dst, func(tag, _ string) (string, bool) {
-		v := q.Get(tag)
-		return v, v != ""
-	}, func(tag string, fv reflect.Value) error {
-		if fv.Kind() != reflect.Slice {
-			return nil
-		}
-
-		raw := q[tag]
-		if len(raw) == 0 {
-			return nil
-		}
-
-		var vals []string
-		for _, v := range raw {
-			for part := range strings.SplitSeq(v, ",") {
-				if s := strings.TrimSpace(part); s != "" {
-					vals = append(vals, s)
-				}
-			}
-		}
-
-		return setSlice(fv, vals)
-	}, "query")
+	return decodeStruct(dst, source{
+		tag:       "query",
+		errPrefix: "invalid query param: ",
+		get: func(key string) (string, bool) {
+			v := q.Get(key)
+			return v, v != ""
+		},
+		values: func(key string) []string { return q[key] },
+	})
 }
 
 func decodeHeader(r *http.Request, dst any) error {
-	return decodeStruct(dst, func(tag, _ string) (string, bool) {
-		v := r.Header.Get(tag)
-		return v, v != ""
-	}, nil, "header")
+	return decodeStruct(dst, source{
+		tag:       "header",
+		errPrefix: "invalid header param: ",
+		get: func(key string) (string, bool) {
+			v := r.Header.Get(key)
+			return v, v != ""
+		},
+	})
 }
 
-func decodeStruct(
-	dst any,
-	scalar func(tag, field string) (string, bool),
-	sliceFn func(tag string, fv reflect.Value) error,
-	tagName string,
-) error {
+func bindTarget(dst any) (reflect.Value, error) {
 	rv := reflect.ValueOf(dst)
-	if rv.Kind() != reflect.Pointer || rv.Elem().Kind() != reflect.Struct {
-		return nil
+	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+		return reflect.Value{}, ErrInvalidBindTarget
 	}
 
-	rt := rv.Elem().Type()
-	re := rv.Elem()
+	return rv.Elem(), nil
+}
+
+func decodeStruct(dst any, src source) error {
+	rv, err := bindTarget(dst)
+	if err != nil {
+		return err
+	}
+
+	return decodeFields(rv, src)
+}
+
+func decodeFields(rv reflect.Value, src source) error {
+	rt := rv.Type()
 
 	for i := range rt.NumField() {
 		field := rt.Field(i)
-		fv := re.Field(i)
+		fv := rv.Field(i)
 
-		if !fv.CanSet() {
+		tag := field.Tag.Get(src.tag)
+		if tag == "-" {
 			continue
 		}
 
-		tag := field.Tag.Get(tagName)
-		if tag == "" || tag == "-" {
-			continue
-		}
-
-		if fv.Kind() == reflect.Slice {
-			if sliceFn != nil {
-				if err := sliceFn(tag, fv); err != nil {
-					return BadRequest("invalid "+tagName+" param: "+tag, err.Error())
+		if tag == "" {
+			if field.Anonymous {
+				if err := decodeEmbedded(fv, src); err != nil {
+					return err
 				}
 			}
 			continue
 		}
 
-		raw, ok := scalar(tag, field.Name)
-		if !ok {
+		if !fv.CanSet() || isFileType(fv.Type()) {
 			continue
 		}
 
-		if err := setScalar(fv, raw); err != nil {
-			return BadRequest("invalid "+tagName+" param: "+tag, err.Error())
+		if err := decodeField(fv, tag, src); err != nil {
+			return BadRequest(src.errPrefix+tag, err.Error())
 		}
 	}
 
 	return nil
 }
 
+func decodeEmbedded(fv reflect.Value, src source) error {
+	if fv.Kind() == reflect.Pointer {
+		if fv.Type().Elem().Kind() != reflect.Struct {
+			return nil
+		}
+
+		if fv.IsNil() {
+			if !fv.CanSet() {
+				return nil
+			}
+			fv.Set(reflect.New(fv.Type().Elem()))
+		}
+
+		fv = fv.Elem()
+	}
+
+	if fv.Kind() != reflect.Struct || isTextUnmarshaler(fv.Type()) {
+		return nil
+	}
+
+	return decodeFields(fv, src)
+}
+
+func decodeField(fv reflect.Value, key string, src source) error {
+	if fv.Kind() == reflect.Slice && !isTextUnmarshaler(fv.Type()) {
+		if src.values == nil {
+			return nil
+		}
+
+		vals := splitValues(src.values(key))
+		if len(vals) == 0 {
+			return nil
+		}
+
+		return setSlice(fv, vals)
+	}
+
+	raw, ok := src.get(key)
+	if !ok {
+		return nil
+	}
+
+	return setScalar(fv, raw)
+}
+
+func splitValues(raw []string) []string {
+	var vals []string
+	for _, v := range raw {
+		for part := range strings.SplitSeq(v, ",") {
+			if s := strings.TrimSpace(part); s != "" {
+				vals = append(vals, s)
+			}
+		}
+	}
+
+	return vals
+}
+
+var textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+
+func isTextUnmarshaler(t reflect.Type) bool {
+	return reflect.PointerTo(t).Implements(textUnmarshalerType)
+}
+
 func setScalar(fv reflect.Value, raw string) error {
 	if fv.Kind() == reflect.Pointer {
 		fv.Set(reflect.New(fv.Type().Elem()))
 		fv = fv.Elem()
+	}
+
+	if isTextUnmarshaler(fv.Type()) {
+		return fv.Addr().Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(raw))
 	}
 
 	switch fv.Kind() {

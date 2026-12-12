@@ -4,7 +4,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"reflect"
-	"strings"
 	"sync/atomic"
 )
 
@@ -52,56 +51,18 @@ func BindMultipart(r *http.Request, dst any) error {
 }
 
 func decodeFormValues(values map[string][]string, dst any) error {
-	rv := reflect.ValueOf(dst)
-	if rv.Kind() != reflect.Pointer || rv.Elem().Kind() != reflect.Struct {
-		return nil
-	}
-
-	rt := rv.Elem().Type()
-	re := rv.Elem()
-
-	for i := range rt.NumField() {
-		field := rt.Field(i)
-		fv := re.Field(i)
-		if !fv.CanSet() {
-			continue
-		}
-
-		tag := field.Tag.Get("form")
-		if tag == "" || tag == "-" {
-			continue
-		}
-
-		if isFileType(fv.Type()) {
-			continue
-		}
-
-		vals, ok := values[tag]
-		if !ok || len(vals) == 0 {
-			continue
-		}
-
-		if fv.Kind() == reflect.Slice {
-			var expanded []string
-			for _, v := range vals {
-				for part := range strings.SplitSeq(v, ",") {
-					if s := strings.TrimSpace(part); s != "" {
-						expanded = append(expanded, s)
-					}
-				}
+	return decodeStruct(dst, source{
+		tag:       "form",
+		errPrefix: "invalid form field: ",
+		get: func(key string) (string, bool) {
+			vals := values[key]
+			if len(vals) == 0 {
+				return "", false
 			}
-
-			if err := setSlice(fv, expanded); err != nil {
-				return BadRequest("invalid form field: "+tag, err.Error())
-			}
-			continue
-		}
-
-		if err := setScalar(fv, vals[0]); err != nil {
-			return BadRequest("invalid form field: "+tag, err.Error())
-		}
-	}
-	return nil
+			return vals[0], true
+		},
+		values: func(key string) []string { return values[key] },
+	})
 }
 
 func decodeFormFiles(files map[string][]*multipart.FileHeader, dst any) error {
