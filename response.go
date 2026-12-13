@@ -6,10 +6,14 @@ import (
 )
 
 // JSON writes v as JSON with the given status code.
+// v is encoded before anything is written, so an encoding error leaves the
+// response untouched and the error handler can still write its own status.
 func JSON(w http.ResponseWriter, status int, v any) error {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	return json.NewEncoder(w).Encode(v)
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return RawJSON(w, status, append(data, '\n'))
 }
 
 // RawJSON writes pre-encoded JSON bytes with the given status code.
