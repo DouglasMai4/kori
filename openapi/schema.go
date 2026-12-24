@@ -330,7 +330,7 @@ func jsonFieldName(f reflect.StructField) string {
 }
 
 func isRequired(f reflect.StructField) bool {
-	if f.Type.Kind() == reflect.Pointer {
+	if f.Type.Kind() == reflect.Pointer && f.Type != fileType {
 		return false
 	}
 	for rule := range strings.SplitSeq(f.Tag.Get("validate"), ",") {

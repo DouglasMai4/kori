@@ -10,6 +10,9 @@ import (
 )
 
 // RouteConfig configures the OpenAPI operation for a route.
+//
+// Body is documented as JSON. Wrap it in Form or Multipart for handlers that
+// use kori.BindForm or kori.BindMultipart.
 type RouteConfig struct {
 	OperationID string
 	Summary     string
@@ -134,17 +137,7 @@ func (s *Spec) buildOperation(method, pattern string, cfg RouteConfig) *Operatio
 	}
 
 	if cfg.Body != nil && bodyAllowed(method) {
-		t := reflect.TypeOf(cfg.Body)
-		for t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
-		bodySchema := s.reg.schemaFor(t)
-		op.RequestBody = &RequestBody{
-			Required: true,
-			Content: map[string]MediaType{
-				"application/json": {Schema: bodySchema},
-			},
-		}
+		op.RequestBody = s.requestBody(cfg.Body)
 	}
 
 	if len(cfg.Responses) == 0 {

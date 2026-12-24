@@ -98,6 +98,8 @@ type Schema struct {
 	Pattern   string `json:"pattern,omitempty"`
 	Enum      []any  `json:"enum,omitempty"`
 
+	ContentMediaType string `json:"contentMediaType,omitempty"`
+
 	Minimum          *float64 `json:"minimum,omitempty"`
 	Maximum          *float64 `json:"maximum,omitempty"`
 	ExclusiveMinimum *float64 `json:"exclusiveMinimum,omitempty"`

@@ -110,10 +110,25 @@ kori.GET(mux, "/todos", listTodos,
 ```
 
 - `Params` — a struct with `path`, `query`, `header` tags. Path params are automatically `required`.
-- `Body` — a struct. Skipped for GET, HEAD, DELETE, OPTIONS, TRACE.
+- `Body` — a struct, documented as JSON. Skipped for GET, HEAD, DELETE, OPTIONS, TRACE. For forms, see [Form bodies](#form-bodies).
 - `Responses` — if empty, generates a `default` response with no schema.
 - `Security` — per-route security requirements (overrides global `SetGlobalSecurity`).
 - `NoSecurity` — set to `true` to mark an endpoint as unauthenticated (empty `security: []`).
+
+### Form bodies
+
+Wrap `Body` in `Form` or `Multipart` when the handler uses `kori.BindForm` or `kori.BindMultipart`. Fields are documented with the names of their `form` tags, and `*multipart.FileHeader` fields as binary files:
+
+```go
+type UploadForm struct {
+    Title  string                  `form:"title"  validate:"required"`
+    Cover  *multipart.FileHeader   `form:"cover"  validate:"required"`
+    Photos []*multipart.FileHeader `form:"photos"`
+}
+
+kopenapi.RouteConfig{Body: kopenapi.Form(ContactForm{})}      // application/x-www-form-urlencoded
+kopenapi.RouteConfig{Body: kopenapi.Multipart(UploadForm{})}  // multipart/form-data
+```
 
 ---
 
