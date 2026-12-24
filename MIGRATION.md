@@ -69,3 +69,10 @@ What changes:
 - **`NoSecurity` routes** are now documented as public when there is global security.
 - **Form bodies** need `Body: openapi.Form(x)` or `Body: openapi.Multipart(x)`. Unwrapped bodies are still documented as JSON.
 - **Chi regexes and `/*`** no longer appear in OpenAPI paths.
+
+## Responses and SSE
+
+- **`kori.JSON`** encodes the value before writing. If that fails, the client gets a 500 instead of a 200 with a broken body.
+- **`SSEWriter.Send`** returns `kori.ErrInvalidSSEEvent` if the `ID` or `Event` has a line break. In `Data`, `\r` now starts a new `data:` line, as `\n` already did.
+- **`NewSSEWriter`** works behind middlewares whose writer only has an `Unwrap` method, and no longer sends the `Connection` header, which HTTP/2 forbids.
+- **404 and 405 responses** of the router can now follow Kori's error format, with [`kori.MuxErrors`](./README.md#custom-error-handler) or [Chi's hooks](./README.md#using-chi).
