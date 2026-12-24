@@ -42,6 +42,7 @@ func Run(t *testing.T, newRouter func() Router) {
 		{"Group_MiddlewareOrder", testGroup_MiddlewareOrder},
 		{"Group_RelativePatternPanics", testGroup_RelativePatternPanics},
 		{"BindPath", testBindPath},
+		{"Settings_KeepPathValues", testSettings_KeepPathValues},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.fn(t, newRouter) })
 	}
@@ -400,5 +401,20 @@ func testBindPath(t *testing.T, newRouter func() Router) {
 	}
 	if rec := serve(t, r, "GET", "/orgs/acme/users/x"); rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", rec.Code)
+	}
+}
+
+func testSettings_KeepPathValues(t *testing.T, newRouter func() Router) {
+	r := newRouter()
+	onError := func(w http.ResponseWriter, r *http.Request, err error) {
+		http.Error(w, r.PathValue("id")+": "+err.Error(), http.StatusTeapot)
+	}
+	users := kori.With(kori.Group(r, "/users"), kori.OnError(onError))
+	kori.GET(users, "/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		return kori.NotFound("no user " + r.PathValue("id"))
+	})
+
+	if got := serve(t, r, "GET", "/users/7").Body.String(); got != "7: no user 7\n" {
+		t.Errorf("body = %q", got)
 	}
 }

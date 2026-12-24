@@ -253,6 +253,24 @@ func handleGallery(w http.ResponseWriter, r *http.Request) error {
 
 File fields must be `*multipart.FileHeader` (single upload) or `[]*multipart.FileHeader` (multiple uploads). Non-file fields follow the same rules as `BindForm`.
 
+### Body limits
+
+JSON bodies are limited to 4 MB, and URL-encoded forms to 10 MB. Multipart bodies have no limit unless you set one. Larger bodies return 413 for JSON and wherever `MaxBodyBytes` is set.
+
+`kori.MaxBodyBytes` sets the limit of a router, group, or route, for every kind of body, uploaded files included:
+
+```go
+api := kori.With(mux, kori.MaxBodyBytes(1<<20)) // 1 MB
+kori.POST(api, "/users", createUser)
+kori.POST(api, "/avatar", uploadAvatar, kori.MaxBodyBytes(20<<20)) // 20 MB
+```
+
+`kori.MaxMultipartMemory` sets how much of a multipart body stays in memory (32 MB by default). The rest goes to temporary files.
+
+`kori.SetMaxBodyBytes` (JSON only) and `kori.SetMaxMultipartMemory` change the defaults for the whole process.
+
+These limits apply to the `Bind` functions. If a handler reads `r.Body` itself, use `http.MaxBytesReader`.
+
 ### Supported types
 
 `string`, `int` / `int8-64`, `uint` / `uint8-64`, `float32` / `float64`, `bool`, any type implementing `encoding.TextUnmarshaler` (`time.Time` in RFC 3339, `netip.Addr`, UUID types), pointers to any of these, and slices (query and form).
@@ -323,6 +341,34 @@ return fmt.Errorf("db.Query: %w", err)
 ```
 
 ### Custom error handler
+
+`kori.OnError` sets the error handler of a router, group, or route:
+
+```go
+api := kori.With(mux, kori.OnError(writeAPIError))
+web := kori.With(mux, kori.OnError(renderErrorPage))
+
+kori.GET(api, "/api/users/{id}", getUser)
+kori.GET(web, "/users/{id}", userPage)
+```
+
+The most specific one wins: route, then group, then the process-wide default, which `kori.SetErrorHandler` replaces. The router's own 404 and 405 responses do not go through it.
+
+In middlewares, `kori.HandleError` writes an error with the handler of the current route:
+
+```go
+func requireToken(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        if r.Header.Get("Authorization") == "" {
+            kori.HandleError(w, r, kori.Unauthorized("missing token"))
+            return
+        }
+        next.ServeHTTP(w, r)
+    })
+}
+```
+
+An error handler is a plain function:
 
 ```go
 kori.SetErrorHandler(func(w http.ResponseWriter, r *http.Request, err error) {

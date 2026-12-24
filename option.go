@@ -7,6 +7,7 @@ type RouteInfo struct {
 	Pattern     string
 	middlewares []Middleware
 	meta        map[any]any
+	settings    settings
 }
 
 // Set stores a value on the route under key. Options use it to share data
