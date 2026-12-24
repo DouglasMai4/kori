@@ -197,3 +197,49 @@ func TestRoute_ServeMuxPatterns(t *testing.T) {
 		}
 	}
 }
+
+// patternRouter accepts any pattern, standing in for routers such as Chi.
+type patternRouter struct{}
+
+func (patternRouter) Handle(string, http.Handler) {}
+
+func TestRoute_ChiPatterns(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"/re/{id:[0-9]+}":               "/re/{id}",
+		"/re/{id:[0-9]{3}}":             "/re/{id}",
+		"/re/{id:[0-9]{3}}/x/{s:[a-z]}": "/re/{id}/x/{s}",
+		"/re/{id:[a-z/]+}.json":         "/re/{id}.json",
+		"/files/*":                      "/files/{*}",
+		"/{id:[0-9]{1,3}}/*":            "/{id}/{*}",
+	} {
+		doc := NewSpec(Config{})
+		kori.GET(patternRouter{}, pattern, noop, doc.Route(RouteConfig{}))
+		if doc.build().Paths[want]["get"] == nil {
+			t.Errorf("%q documented as %v, want %q", pattern, keys(doc.build().Paths), want)
+		}
+	}
+}
+
+func TestRoute_RegexBecomesParameterPattern(t *testing.T) {
+	type params struct {
+		Code string `path:"code"`
+		Num  int    `path:"num"`
+		Rest string `path:"*"`
+	}
+	doc := NewSpec(Config{})
+	kori.GET(patternRouter{}, "/{code:[A-Z]{3}}/{num:[0-9]+}/*", noop, doc.Route(RouteConfig{Params: params{}}))
+
+	op := doc.build().Paths["/{code}/{num}/{*}"]["get"]
+	if op == nil {
+		t.Fatalf("paths = %v", keys(doc.build().Paths))
+	}
+	want := map[string]string{"code": "^[A-Z]{3}$", "num": "", "*": ""}
+	for _, p := range op.Parameters {
+		if p.Schema.Pattern != want[p.Name] {
+			t.Errorf("%s pattern = %q, want %q", p.Name, p.Schema.Pattern, want[p.Name])
+		}
+	}
+	if len(op.Parameters) != len(want) {
+		t.Errorf("parameters = %+v, want %d", op.Parameters, len(want))
+	}
+}

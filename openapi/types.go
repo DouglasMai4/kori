@@ -33,7 +33,7 @@ type Operation struct {
 	Parameters  []Parameter           `json:"parameters,omitempty"`
 	RequestBody *RequestBody          `json:"requestBody,omitempty"`
 	Responses   Responses             `json:"responses"`
-	Security    []SecurityRequirement `json:"security,omitempty"`
+	Security    []SecurityRequirement `json:"security,omitzero"`
 }
 
 // Parameter represents an OpenAPI parameter (path, query, or header).
@@ -99,6 +99,8 @@ type Schema struct {
 	MaxLength *int   `json:"maxLength,omitempty"`
 	Pattern   string `json:"pattern,omitempty"`
 	Enum      []any  `json:"enum,omitempty"`
+
+	ContentMediaType string `json:"contentMediaType,omitempty"`
 
 	Minimum          *float64 `json:"minimum,omitempty"`
 	Maximum          *float64 `json:"maximum,omitempty"`

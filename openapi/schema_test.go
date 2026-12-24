@@ -21,9 +21,15 @@ func TestSchemaFor_Primitives(t *testing.T) {
 		wantFormat string
 	}{
 		{"", "string", ""},
+		{int8(0), "integer", "int32"},
+		{int16(0), "integer", "int32"},
 		{int32(0), "integer", "int32"},
-		{int(0), "integer", "int32"},
 		{int64(0), "integer", "int64"},
+		{int(0), "integer", "int64"},
+		{uint8(0), "integer", "int64"},
+		{uint16(0), "integer", "int64"},
+		{uint32(0), "integer", "int64"},
+		{uint64(0), "integer", "int64"},
 		{uint(0), "integer", "int64"},
 		{float32(0), "number", "float"},
 		{float64(0), "number", "double"},
@@ -64,12 +70,41 @@ func TestSchemaFor_Slice(t *testing.T) {
 }
 
 func TestSchemaFor_Map(t *testing.T) {
-	s := schemaForType(map[string]int{})
-	if s.Type != "object" {
-		t.Errorf("Type = %v, want object", s.Type)
+	for _, tc := range []struct {
+		val  any
+		want string
+	}{
+		{map[string]int{}, `{"type":"object","additionalProperties":{"type":"integer","format":"int64"}}`},
+		{map[string]any{}, `{"type":"object","additionalProperties":true}`},
+		{map[string]Address{}, `{"type":"object","additionalProperties":{"$ref":"#/components/schemas/Address"}}`},
+		{map[string]*string{}, `{"type":"object","additionalProperties":{"type":["string","null"]}}`},
+		{map[string]map[string]bool{}, `{"type":"object","additionalProperties":{"type":"object","additionalProperties":{"type":"boolean"}}}`},
+		{map[string][]Address{}, `{"type":"object","additionalProperties":{"type":"array","items":{"$ref":"#/components/schemas/Address"}}}`},
+	} {
+		got, err := json.Marshal(schemaForType(tc.val))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tc.want {
+			t.Errorf("%T = %s, want %s", tc.val, got, tc.want)
+		}
 	}
-	if s.AdditionalProperties != true {
-		t.Errorf("AdditionalProperties = %v, want true", s.AdditionalProperties)
+}
+
+type mapTree map[string]mapTree
+
+func TestSchemaFor_RecursiveMapTerminates(t *testing.T) {
+	inner, ok := schemaForType(mapTree{}).AdditionalProperties.(*Schema)
+	if !ok || inner.AdditionalProperties != true {
+		t.Errorf("inner schema = %+v, want an untyped object", inner)
+	}
+}
+
+func TestSchemaFor_MapRegistersElement(t *testing.T) {
+	reg := newRegistry()
+	reg.schemaFor(reflect.TypeFor[map[string]Address]())
+	if reg.schemas["Address"] == nil {
+		t.Error("map element struct not registered as a component")
 	}
 }
 
@@ -356,7 +391,7 @@ func TestEnrichFromValidate(t *testing.T) {
 	})
 }
 
-func TestSanitizeSchemaName(t *testing.T) {
+func TestComponentName(t *testing.T) {
 	cases := map[string]string{
 		"User":                              "User",
 		"SuccessResponse[pkg.HomeResponse]": "SuccessResponse_HomeResponse",
@@ -374,12 +409,12 @@ func TestSanitizeSchemaName(t *testing.T) {
 	}
 	valid := regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 	for in, want := range cases {
-		got := sanitizeSchemaName(in)
+		got := componentName(in, 0, 0)
 		if got != want {
-			t.Errorf("sanitizeSchemaName(%q) = %q, want %q", in, got, want)
+			t.Errorf("componentName(%q) = %q, want %q", in, got, want)
 		}
 		if !valid.MatchString(got) {
-			t.Errorf("sanitizeSchemaName(%q) = %q is not a valid component name", in, got)
+			t.Errorf("componentName(%q) = %q is not a valid component name", in, got)
 		}
 	}
 }

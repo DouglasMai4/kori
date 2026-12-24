@@ -3,6 +3,7 @@ package openapi
 import (
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,12 +16,22 @@ import (
 type registry struct {
 	mu         sync.Mutex
 	schemas    map[string]*Schema
+	names      map[componentKey]string
+	ids        map[string]string // component name -> typeID of its type
 	inProgress map[reflect.Type]bool
+}
+
+// componentKey identifies a component by its Go type. payload is only set for
+// envelopes, whose template is shared by many components.
+type componentKey struct {
+	t, payload reflect.Type
 }
 
 func newRegistry() *registry {
 	return &registry{
 		schemas:    make(map[string]*Schema),
+		names:      make(map[componentKey]string),
+		ids:        make(map[string]string),
 		inProgress: make(map[reflect.Type]bool),
 	}
 }
@@ -39,9 +50,9 @@ func (r *registry) schemaFor(t reflect.Type) *Schema {
 		case reflect.String:
 			s = &Schema{Type: "string"}
 
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32:
+		case reflect.Int8, reflect.Int16, reflect.Int32:
 			s = &Schema{Type: "integer", Format: "int32"}
-		case reflect.Int64:
+		case reflect.Int, reflect.Int64:
 			s = &Schema{Type: "integer", Format: "int64"}
 
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
@@ -60,7 +71,7 @@ func (r *registry) schemaFor(t reflect.Type) *Schema {
 			s = &Schema{Type: "array", Items: items}
 
 		case reflect.Map:
-			s = &Schema{Type: "object", AdditionalProperties: true}
+			s = r.mapSchema(t)
 
 		case reflect.Struct:
 			s = r.structSchema(t)
@@ -82,61 +93,122 @@ func (r *registry) schemaFor(t reflect.Type) *Schema {
 	return s
 }
 
-func (r *registry) structSchema(t reflect.Type) *Schema {
-	name := t.Name()
-	if name == "" {
-		return r.buildStructFields(t)
+func (r *registry) mapSchema(t reflect.Type) *Schema {
+	s := &Schema{Type: "object", AdditionalProperties: true}
+	if t.Elem().Kind() == reflect.Interface {
+		return s
 	}
 
-	safeName := sanitizeSchemaName(name)
-
+	// A map type that contains itself has no component to refer to, so its
+	// inner level stays untyped.
 	r.mu.Lock()
-	if r.inProgress[t] {
-		r.mu.Unlock()
-		return &Schema{Ref: "#/components/schemas/" + safeName}
-	}
-	if _, already := r.schemas[safeName]; already {
-		r.mu.Unlock()
-		return &Schema{Ref: "#/components/schemas/" + safeName}
-	}
+	recursive := r.inProgress[t]
 	r.inProgress[t] = true
 	r.mu.Unlock()
+	if recursive {
+		return s
+	}
 
-	s := r.buildStructFields(t)
+	s.AdditionalProperties = r.schemaFor(t.Elem())
 
 	r.mu.Lock()
-	r.schemas[safeName] = s
 	delete(r.inProgress, t)
 	r.mu.Unlock()
+	return s
+}
 
-	return &Schema{Ref: "#/components/schemas/" + safeName}
+func (r *registry) structSchema(t reflect.Type) *Schema {
+	if t.Name() == "" {
+		return r.buildStructFields(t)
+	}
+	return r.component(componentKey{t: t}, typeID(t), func() *Schema {
+		return r.buildStructFields(t)
+	})
 }
 
 // envelopeSchema registers the envelope template with its Data placeholder
 // replaced by payload, named like the equivalent generic instantiation
 // (SuccessResponse[openapi.Data] + Todo -> SuccessResponse_Todo).
 func (r *registry) envelopeSchema(template, payload reflect.Type) *Schema {
-	name := template.Name()
-	if open := strings.IndexByte(name, '['); open >= 0 {
-		name = name[:open]
-	}
-	safeName := name + "_" + sanitizeTypeArg(payload.String())
-	ref := &Schema{Ref: "#/components/schemas/" + safeName}
+	id, _, _ := strings.Cut(typeID(template), "[")
+	id += "[" + typeID(payload) + "]"
+	return r.component(componentKey{template, payload}, id, func() *Schema {
+		return r.buildStructFieldsWith(template, map[reflect.Type]reflect.Type{dataType: payload})
+	})
+}
 
+// component returns a reference to the component for key, building it on first use.
+func (r *registry) component(key componentKey, id string, build func() *Schema) *Schema {
 	r.mu.Lock()
-	if _, already := r.schemas[safeName]; already {
+	name, ok := r.names[key]
+	if !ok {
+		name = r.uniqueName(id)
+		r.names[key] = name
+		r.ids[name] = id
+	}
+	r.mu.Unlock()
+
+	if !ok {
+		s := build()
+
+		r.mu.Lock()
+		if twin := r.twinOf(name, s); twin != "" {
+			delete(r.ids, name)
+			name = twin
+			r.names[key] = name
+		} else {
+			r.schemas[name] = s
+		}
 		r.mu.Unlock()
-		return ref
 	}
-	r.mu.Unlock()
 
-	s := r.buildStructFieldsWith(template, map[reflect.Type]reflect.Type{dataType: payload})
+	return &Schema{Ref: "#/components/schemas/" + name}
+}
 
-	r.mu.Lock()
-	r.schemas[safeName] = s
-	r.mu.Unlock()
+// twinOf finds a component equal to s for the same type ID. It lets an
+// envelope share the component of the generic it mirrors, and Page[*T] the
+// one of Page[T].
+func (r *registry) twinOf(name string, s *Schema) string {
+	for other, id := range r.ids {
+		if other != name && id == r.ids[name] && reflect.DeepEqual(r.schemas[other], s) {
+			return other
+		}
+	}
+	return ""
+}
 
-	return ref
+// uniqueName returns the short name of a type or, when another type has it,
+// the shortest one qualified by package: User, admin_User, app_admin_User.
+// When only the type arguments differ, they are the ones qualified: Page_admin_User.
+// Types that the package can't tell apart are numbered: User_2.
+func (r *registry) uniqueName(id string) string {
+	short := componentName(id, 0, 0)
+	holder, taken := r.ids[short]
+	if !taken {
+		return short
+	}
+
+	base, _, _ := strings.Cut(id, "[")
+	holderBase, _, _ := strings.Cut(holder, "[")
+
+	name := short
+	for depth := 1; id != holder && depth <= strings.Count(id, "/")+1; depth++ {
+		if base == holderBase {
+			name = componentName(id, 0, depth)
+		} else {
+			name = componentName(id, depth, 0)
+		}
+		if _, taken := r.ids[name]; !taken {
+			return name
+		}
+	}
+
+	for n := 2; ; n++ {
+		numbered := name + "_" + strconv.Itoa(n)
+		if _, taken := r.ids[numbered]; !taken {
+			return numbered
+		}
+	}
 }
 
 func (r *registry) buildStructFields(t reflect.Type) *Schema {
@@ -144,7 +216,7 @@ func (r *registry) buildStructFields(t reflect.Type) *Schema {
 }
 
 // buildStructFieldsWith builds a struct schema, replacing field types found
-// in subst (directly or behind a pointer or slice).
+// in subst (directly or behind a pointer, slice or map).
 func (r *registry) buildStructFieldsWith(t reflect.Type, subst map[reflect.Type]reflect.Type) *Schema {
 	s := &Schema{
 		Type:       "object",
@@ -339,7 +411,7 @@ func jsonFieldName(f reflect.StructField) string {
 }
 
 func isRequired(f reflect.StructField) bool {
-	if f.Type.Kind() == reflect.Pointer {
+	if f.Type.Kind() == reflect.Pointer && f.Type != fileType {
 		return false
 	}
 	tag, err := rules.Parse(f.Tag.Get("validate"))
@@ -390,56 +462,83 @@ func wellKnownSchema(t reflect.Type) *Schema {
 	return nil
 }
 
-// sanitizeSchemaName converts a Go type name into a valid OpenAPI component
-// name (matching ^[a-zA-Z0-9._-]+$). Generic instantiations drop package
-// paths but keep the shape of each type argument, so distinct instantiations
-// never collide:
+// localTypeSuffix is what reflect appends to types declared inside functions
+// when they are type arguments, as in Page[pkg.Item·1].
+var localTypeSuffix = regexp.MustCompile(`·[0-9]+`)
+
+// typeID renders t with full package paths, in the format reflect uses for
+// type arguments. Pointers are dropped, since they rarely change the schema.
+func typeID(t reflect.Type) string {
+	var id string
+	switch {
+	case t.Name() != "" && t.PkgPath() != "":
+		id = t.PkgPath() + "." + t.Name()
+	case t.Name() != "":
+		id = t.Name()
+	case t.Kind() == reflect.Pointer:
+		id = typeID(t.Elem())
+	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
+		id = "[]" + typeID(t.Elem())
+	case t.Kind() == reflect.Map:
+		id = "map[" + typeID(t.Key()) + "]" + typeID(t.Elem())
+	default:
+		id = t.String()
+	}
+	id = localTypeSuffix.ReplaceAllString(id, "")
+	return strings.NewReplacer("*", "", "%2e", ".").Replace(id)
+}
+
+var invalidNameChars = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+
+// componentName converts a type ID into a valid OpenAPI component name
+// (matching ^[a-zA-Z0-9._-]+$). outer and args say how many trailing segments
+// of the package path to keep on the type and on its type arguments.
+// The shape of each argument is always kept:
 //
 //	SuccessResponse[pkg.HomeResponse]   -> SuccessResponse_HomeResponse
 //	Paginated[[]pkg.Item]               -> Paginated_ListItem
 //	Wrap[map[string]pkg.Item]           -> Wrap_MapString_Item
-func sanitizeSchemaName(name string) string {
-	open := strings.IndexByte(name, '[')
-	if open < 0 {
-		return name
+func componentName(id string, outer, args int) string {
+	base, rest := id, ""
+	if open := strings.IndexByte(id, '['); open >= 0 {
+		base, rest = id[:open], id[open:]
 	}
-	var b strings.Builder
-	b.WriteString(name[:open])
-	for _, arg := range splitTypeArgs(name[open+1 : matchingBracket(name, open)]) {
-		b.WriteByte('_')
-		b.WriteString(sanitizeTypeArg(arg))
+
+	name := base
+	if slash := strings.LastIndexByte(base, '/'); strings.Contains(base[slash+1:], ".") {
+		dot := strings.LastIndexByte(base, '.')
+		name = base[dot+1:]
+		if outer > 0 {
+			path := strings.Split(base[:dot], "/")
+			path = path[max(0, len(path)-outer):]
+			name = strings.Join(path, "_") + "_" + name
+		}
 	}
-	return b.String()
+
+	if rest != "" {
+		for _, arg := range splitTypeArgs(rest[1:matchingBracket(rest, 0)]) {
+			name += "_" + typeArgName(arg, args)
+		}
+	}
+	return invalidNameChars.ReplaceAllString(name, "_")
 }
 
-// sanitizeTypeArg renders a single generic type argument as an identifier.
-func sanitizeTypeArg(s string) string {
+// typeArgName renders a single generic type argument as an identifier.
+func typeArgName(s string, depth int) string {
 	s = strings.TrimSpace(s)
 	switch {
 	case s == "":
 		return ""
 	case s[0] == '*':
-		return sanitizeTypeArg(s[1:])
+		return typeArgName(s[1:], depth)
 	case strings.HasPrefix(s, "map["):
 		end := matchingBracket(s, 3)
-		key := sanitizeTypeArg(s[4:end])
-		return "Map" + capitalize(key) + "_" + sanitizeTypeArg(s[end+1:])
+		return "Map" + capitalize(typeArgName(s[4:end], depth)) + "_" + typeArgName(s[end+1:], depth)
 	case s[0] == '[':
 		end := matchingBracket(s, 0)
-		return "List" + capitalize(sanitizeTypeArg(s[end+1:]))
+		return "List" + capitalize(typeArgName(s[end+1:], depth))
 	}
-
-	base, rest := s, ""
-	if open := strings.IndexByte(s, '['); open >= 0 {
-		base, rest = s[:open], s[open:]
-	}
-	if dot := strings.LastIndex(base, "."); dot >= 0 {
-		base = base[dot+1:]
-	}
-	if rest == "" {
-		return base
-	}
-	return sanitizeSchemaName(base + rest)
+	return componentName(s, depth, depth)
 }
 
 func matchingBracket(s string, open int) int {
@@ -517,6 +616,10 @@ func substitute(t reflect.Type, subst map[reflect.Type]reflect.Type) reflect.Typ
 	case reflect.Slice:
 		if e := substitute(t.Elem(), subst); e != t.Elem() {
 			return reflect.SliceOf(e)
+		}
+	case reflect.Map:
+		if e := substitute(t.Elem(), subst); e != t.Elem() {
+			return reflect.MapOf(t.Key(), e)
 		}
 	}
 	return t

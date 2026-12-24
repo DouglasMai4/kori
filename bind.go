@@ -212,14 +212,24 @@ func decodeFields(rv reflect.Value, src source) error {
 }
 
 func decodeEmbedded(fv reflect.Value, src source) error {
+	if fv, ok := embeddedStruct(fv); ok {
+		return decodeFields(fv, src)
+	}
+
+	return nil
+}
+
+// embeddedStruct returns the struct whose fields fv promotes, allocating it if
+// fv is a nil pointer.
+func embeddedStruct(fv reflect.Value) (reflect.Value, bool) {
 	if fv.Kind() == reflect.Pointer {
 		if fv.Type().Elem().Kind() != reflect.Struct {
-			return nil
+			return fv, false
 		}
 
 		if fv.IsNil() {
 			if !fv.CanSet() {
-				return nil
+				return fv, false
 			}
 			fv.Set(reflect.New(fv.Type().Elem()))
 		}
@@ -227,11 +237,7 @@ func decodeEmbedded(fv reflect.Value, src source) error {
 		fv = fv.Elem()
 	}
 
-	if fv.Kind() != reflect.Struct || isTextUnmarshaler(fv.Type()) {
-		return nil
-	}
-
-	return decodeFields(fv, src)
+	return fv, fv.Kind() == reflect.Struct && !isTextUnmarshaler(fv.Type())
 }
 
 func decodeField(fv reflect.Value, key string, src source) error {
@@ -290,21 +296,21 @@ func setScalar(fv reflect.Value, raw string) error {
 		fv.SetString(raw)
 
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n, err := strconv.ParseInt(raw, 10, 64)
+		n, err := strconv.ParseInt(raw, 10, fv.Type().Bits())
 		if err != nil {
 			return err
 		}
 		fv.SetInt(n)
 
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		n, err := strconv.ParseUint(raw, 10, 64)
+		n, err := strconv.ParseUint(raw, 10, fv.Type().Bits())
 		if err != nil {
 			return err
 		}
 		fv.SetUint(n)
 
 	case reflect.Float32, reflect.Float64:
-		n, err := strconv.ParseFloat(raw, 64)
+		n, err := strconv.ParseFloat(raw, fv.Type().Bits())
 		if err != nil {
 			return err
 		}

@@ -1,8 +1,14 @@
 package openapi
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	"github.com/douglasmai4/kori"
+	"gopkg.in/yaml.v3"
 )
 
 func TestBearerAuth(t *testing.T) {
@@ -90,5 +96,39 @@ func TestRequireScopes(t *testing.T) {
 	want := []string{"read", "write"}
 	if !reflect.DeepEqual(req["oauth"], want) {
 		t.Errorf("scopes = %v, want %v", req["oauth"], want)
+	}
+}
+
+func TestNoSecurity_Serialized(t *testing.T) {
+	doc := NewSpec(Config{Title: "T", Version: "1"})
+	doc.SetGlobalSecurity(Require("bearer"))
+	mux := http.NewServeMux()
+	kori.GET(mux, "/public", noop, doc.Route(RouteConfig{NoSecurity: true}))
+	kori.GET(mux, "/private", noop, doc.Route(RouteConfig{}))
+
+	for name, tc := range map[string]struct {
+		handler   http.Handler
+		unmarshal func([]byte, any) error
+	}{
+		"json": {doc.JSONHandler(), json.Unmarshal},
+		"yaml": {doc.YAMLHandler(), yaml.Unmarshal},
+	} {
+		rec := httptest.NewRecorder()
+		tc.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+		var got struct {
+			Paths map[string]map[string]map[string]any
+		}
+		if err := tc.unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+
+		security, ok := got.Paths["/public"]["get"]["security"].([]any)
+		if !ok || len(security) != 0 {
+			t.Errorf("%s: public route = %v, want an empty security list", name, got.Paths["/public"]["get"])
+		}
+		if _, ok := got.Paths["/private"]["get"]["security"]; ok {
+			t.Errorf("%s: route that inherits global security must omit it", name)
+		}
 	}
 }

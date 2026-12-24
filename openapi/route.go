@@ -10,6 +10,9 @@ import (
 )
 
 // RouteConfig configures the OpenAPI operation for a route.
+//
+// Body is documented as JSON. Wrap it in Form or Multipart for handlers that
+// use kori.BindForm or kori.BindMultipart.
 type RouteConfig struct {
 	OperationID string
 	Summary     string
@@ -32,8 +35,9 @@ type RouteConfig struct {
 //	}))
 func (s *Spec) Route(cfg RouteConfig) kori.Option {
 	return func(ri *kori.RouteInfo) {
-		path := specPath(ri.Pattern)
+		path, constraints := specPath(ri.Pattern)
 		op := s.buildOperation(ri.Method, path, s.withDefaults(ri, cfg))
+		applyConstraints(op.Parameters, constraints)
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -45,14 +49,72 @@ func (s *Spec) Route(cfg RouteConfig) kori.Option {
 	}
 }
 
-// specPath converts a route pattern to an OpenAPI path, dropping the
-// http.ServeMux syntax that OpenAPI lacks: host, "{$}" and "{name...}".
-func specPath(pattern string) string {
+// specPath converts a route pattern to an OpenAPI path and returns the regex
+// constraints of its parameters by name. It drops the router syntax that
+// OpenAPI lacks: host, "{$}", "{name...}" and Chi's "{name:regex}". Chi's
+// trailing "*" becomes "{*}", matching the `path:"*"` tag that reads it.
+func specPath(pattern string) (string, map[string]string) {
 	if i := strings.IndexByte(pattern, '/'); i > 0 {
 		pattern = pattern[i:]
 	}
-	pattern = strings.TrimSuffix(pattern, "{$}")
-	return strings.ReplaceAll(pattern, "...}", "}")
+
+	var path strings.Builder
+	constraints := map[string]string{}
+
+	for {
+		before, rest, found := strings.Cut(pattern, "{")
+		path.WriteString(before)
+		if !found {
+			break
+		}
+
+		end := closingBrace(rest)
+		name, regex, _ := strings.Cut(rest[:end], ":")
+		name = strings.TrimSuffix(name, "...")
+		if name != "$" {
+			path.WriteString("{" + name + "}")
+		}
+		if regex != "" {
+			constraints[name] = regex
+		}
+		pattern = strings.TrimPrefix(rest[end:], "}")
+	}
+
+	out := path.String()
+	if prefix, ok := strings.CutSuffix(out, "*"); ok {
+		out = prefix + "{*}"
+	}
+	return out, constraints
+}
+
+// closingBrace returns the index in s of the brace closing one opened just
+// before s, or len(s) if there is none.
+func closingBrace(s string) int {
+	depth := 1
+	for i := range len(s) {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(s)
+}
+
+// applyConstraints documents route regexes as the pattern of string path
+// parameters, with the anchors Chi adds when matching.
+func applyConstraints(params []Parameter, constraints map[string]string) {
+	for _, p := range params {
+		regex, ok := constraints[p.Name]
+		if !ok || p.In != "path" || p.Schema.Type != "string" {
+			continue
+		}
+		p.Schema.Pattern = "^" + strings.TrimSuffix(strings.TrimPrefix(regex, "^"), "$") + "$"
+	}
 }
 
 func (s *Spec) buildOperation(method, pattern string, cfg RouteConfig) *Operation {
@@ -75,17 +137,7 @@ func (s *Spec) buildOperation(method, pattern string, cfg RouteConfig) *Operatio
 	}
 
 	if cfg.Body != nil && bodyAllowed(method) {
-		t := reflect.TypeOf(cfg.Body)
-		for t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
-		bodySchema := s.reg.schemaFor(t)
-		op.RequestBody = &RequestBody{
-			Required: true,
-			Content: map[string]MediaType{
-				"application/json": {Schema: bodySchema},
-			},
-		}
+		op.RequestBody = s.requestBody(cfg.Body)
 	}
 
 	if len(cfg.Responses) == 0 {

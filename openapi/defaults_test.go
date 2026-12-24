@@ -111,6 +111,20 @@ func TestEnvelope_WrapsSuccessAndErrors(t *testing.T) {
 	}
 }
 
+func TestEnvelope_MapPayload(t *testing.T) {
+	type byKey[T any] struct {
+		Items map[string]T `json:"items"`
+	}
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(byKey[Data]{})
+	s.buildOperation("GET", "/todos", RouteConfig{Responses: map[int]any{200: &todo{}}})
+
+	items, ok := s.reg.schemas["byKey_todo"].Properties["items"].AdditionalProperties.(*Schema)
+	if !ok || items.Ref != "#/components/schemas/todo" {
+		t.Errorf("items value schema = %+v, want $ref to todo", items)
+	}
+}
+
 func TestEnvelope_Raw(t *testing.T) {
 	s := NewSpec(Config{})
 	s.SetSuccessEnvelope(envSuccess[Data]{})

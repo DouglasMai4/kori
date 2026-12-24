@@ -74,24 +74,31 @@ func decodeFormValues(values map[string][]string, dst any) error {
 }
 
 func decodeFormFiles(files map[string][]*multipart.FileHeader, dst any) error {
-	rv := reflect.ValueOf(dst)
-	if rv.Kind() != reflect.Pointer || rv.Elem().Kind() != reflect.Struct {
-		return nil
+	rv, err := bindTarget(dst)
+	if err != nil {
+		return err
 	}
 
-	rt := rv.Elem().Type()
-	re := rv.Elem()
+	setFileFields(rv, files)
+	return nil
+}
+
+func setFileFields(rv reflect.Value, files map[string][]*multipart.FileHeader) {
+	rt := rv.Type()
 
 	for i := range rt.NumField() {
 		field := rt.Field(i)
-		fv := re.Field(i)
+		fv := rv.Field(i)
 
-		if !fv.CanSet() {
+		tag := field.Tag.Get("form")
+		if tag == "" && field.Anonymous {
+			if embedded, ok := embeddedStruct(fv); ok {
+				setFileFields(embedded, files)
+			}
 			continue
 		}
 
-		tag := field.Tag.Get("form")
-		if tag == "" || tag == "-" {
+		if tag == "" || tag == "-" || !fv.CanSet() {
 			continue
 		}
 
@@ -108,8 +115,6 @@ func decodeFormFiles(files map[string][]*multipart.FileHeader, dst any) error {
 			fv.Set(reflect.ValueOf(hdrs))
 		}
 	}
-
-	return nil
 }
 
 var (
