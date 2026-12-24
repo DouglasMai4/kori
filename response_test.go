@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func TestJSON(t *testing.T) {
@@ -40,13 +38,13 @@ func TestJSON_EncodeError(t *testing.T) {
 }
 
 func TestJSON_EncodeErrorThroughRouter(t *testing.T) {
-	r := chi.NewRouter()
-	GET(r, "/", func(w http.ResponseWriter, r *http.Request) error {
+	mux := http.NewServeMux()
+	GET(mux, "/", func(w http.ResponseWriter, r *http.Request) error {
 		return JSON(w, http.StatusOK, map[string]float64{"v": math.NaN()})
 	})
 
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
