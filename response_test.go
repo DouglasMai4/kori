@@ -1,8 +1,12 @@
 package kori
 
 import (
+	"math"
+	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func TestJSON(t *testing.T) {
@@ -29,6 +33,26 @@ func TestJSON_EncodeError(t *testing.T) {
 	err := JSON(rec, 200, make(chan int))
 	if err == nil {
 		t.Fatal("expected an encoding error, got nil")
+	}
+	if rec.Body.Len() != 0 || rec.Header().Get("Content-Type") != "" {
+		t.Errorf("response written on encode error: header=%v body=%q", rec.Header(), rec.Body.String())
+	}
+}
+
+func TestJSON_EncodeErrorThroughRouter(t *testing.T) {
+	r := chi.NewRouter()
+	GET(r, "/", func(w http.ResponseWriter, r *http.Request) error {
+		return JSON(w, http.StatusOK, map[string]float64{"v": math.NaN()})
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if got := rec.Body.String(); got != "{\"message\":\"internal server error\"}\n" {
+		t.Errorf("body = %q", got)
 	}
 }
 
