@@ -216,7 +216,7 @@ func main() {
 	}
 
 	log.Printf("server starting on :%s", port)
-	if err := http.ListenAndServe(":"+port, logRequests(mux)); err != nil {
+	if err := http.ListenAndServe(":"+port, logRequests(kori.MuxErrors(mux))); err != nil {
 		log.Fatal(err)
 	}
 }

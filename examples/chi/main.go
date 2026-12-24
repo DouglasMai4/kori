@@ -20,6 +20,13 @@ func newRouter() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Logger, middleware.Recoverer)
 
+	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		kori.HandleError(w, r, kori.NotFound("not found"))
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		kori.HandleError(w, r, kori.NewError(http.StatusMethodNotAllowed, "method not allowed"))
+	})
+
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ok"))
 	})

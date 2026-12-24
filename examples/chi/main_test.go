@@ -30,5 +30,8 @@ func TestChi_NativeSemantics(t *testing.T) {
 		if rec.Code != tc.status {
 			t.Errorf("%s %s = %d, want %d", tc.method, tc.target, rec.Code, tc.status)
 		}
+		if got := rec.Header().Get("Content-Type"); rec.Code >= 400 && got != "application/json; charset=utf-8" {
+			t.Errorf("%s %s: Content-Type = %q, want JSON", tc.method, tc.target, got)
+		}
 	}
 }

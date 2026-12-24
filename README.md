@@ -368,7 +368,16 @@ kori.GET(api, "/api/users/{id}", getUser)
 kori.GET(web, "/users/{id}", userPage)
 ```
 
-The most specific one wins: route, then group, then the process-wide default, which `kori.SetErrorHandler` replaces. The router's own 404 and 405 responses do not go through it.
+The most specific one wins: route, then group, then the process-wide default, which `kori.SetErrorHandler` replaces.
+
+The 404 and 405 responses for requests that match no route come from the router, as plain text. `kori.MuxErrors` writes them in the same format as the others:
+
+```go
+http.ListenAndServe(":8080", kori.MuxErrors(mux))                // default error handler
+http.ListenAndServe(":8080", kori.MuxErrors(mux, writeAPIError)) // or your own
+```
+
+On Chi, use [its own hooks](#using-chi).
 
 In middlewares, `kori.HandleError` writes an error with the handler of the current route:
 
@@ -538,6 +547,19 @@ r.Route("/admin", func(r chi.Router) {
     kori.GET(r, "/stats", stats)
 })
 ```
+
+To write Chi's 404 and 405 responses in Kori's error format:
+
+```go
+r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+    kori.HandleError(w, r, kori.NotFound("not found"))
+})
+r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+    kori.HandleError(w, r, kori.NewError(http.StatusMethodNotAllowed, "method not allowed"))
+})
+```
+
+Chi sends the `Allow` header only with its default 405 response.
 
 Kori itself does not depend on Chi. Path params are read with `r.PathValue`, which Chi fills in; Kori is tested against Chi v5.3. See [`examples/chi`](./examples/chi/main.go).
 
