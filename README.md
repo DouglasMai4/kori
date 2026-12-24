@@ -1,5 +1,7 @@
 # Kori
 
+[![CI](https://github.com/douglasmai4/kori/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/douglasmai4/kori/actions/workflows/ci.yml)
+
 > A Go toolkit for [Chi](https://github.com/go-chi/chi) — inspired by [Hono](https://hono.dev), made idiomatic in Go.
 
 Kori adds three things to vanilla Chi:
