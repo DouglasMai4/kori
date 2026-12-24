@@ -1,6 +1,8 @@
 package openapi
 
 import (
+	"encoding"
+	"encoding/json"
 	"maps"
 	"reflect"
 	"regexp"
@@ -44,6 +46,9 @@ func (r *registry) schemaFor(t reflect.Type) *Schema {
 	}
 
 	s := wellKnownSchema(t)
+	if s == nil {
+		s = marshaledSchema(t, nullable)
+	}
 
 	if s == nil {
 		switch t.Kind() {
@@ -460,6 +465,45 @@ func wellKnownSchema(t reflect.Type) *Schema {
 		return &s
 	}
 	return nil
+}
+
+var (
+	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+)
+
+// marshaledSchema returns the schema of types whose JSON differs from their Go
+// kind, or nil. A MarshalJSON method can write anything, so its type accepts any
+// value, unless it is a struct with exported fields, which are documented.
+func marshaledSchema(t reflect.Type, pointer bool) *Schema {
+	methods := t
+	if pointer {
+		methods = reflect.PointerTo(t)
+	}
+
+	switch {
+	case t.Kind() == reflect.Interface:
+		return nil
+	case methods.Implements(jsonMarshalerType):
+		if t.Kind() == reflect.Struct && hasExportedField(t) {
+			return nil
+		}
+		return &Schema{}
+	case methods.Implements(textMarshalerType):
+		return &Schema{Type: "string"}
+	case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8:
+		return &Schema{Type: "string", ContentEncoding: "base64"}
+	}
+	return nil
+}
+
+func hasExportedField(t reflect.Type) bool {
+	for field := range t.Fields() {
+		if field.IsExported() {
+			return true
+		}
+	}
+	return false
 }
 
 // localTypeSuffix is what reflect appends to types declared inside functions

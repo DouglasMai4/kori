@@ -497,3 +497,43 @@ func TestIsRequired(t *testing.T) {
 func contains(s []string, v string) bool {
 	return slices.Contains(s, v)
 }
+
+type textEnum int
+
+func (textEnum) MarshalText() ([]byte, error) { return []byte("a"), nil }
+
+type jsonOpaque struct{ v any }
+
+func (o jsonOpaque) MarshalJSON() ([]byte, error) { return json.Marshal(o.v) }
+
+type jsonFields struct {
+	Name string `json:"name"`
+}
+
+func (jsonFields) MarshalJSON() ([]byte, error) { return []byte(`{"name":"a"}`), nil }
+
+type pointerText struct{ v string }
+
+func (p *pointerText) MarshalText() ([]byte, error) { return []byte(p.v), nil }
+
+func TestSchemaFor_MarshaledTypes(t *testing.T) {
+	r := newRegistry()
+	for _, tc := range []struct {
+		name string
+		v    any
+		want string
+	}{
+		{"bytes", []byte{}, `{"type":"string","contentEncoding":"base64"}`},
+		{"byte array", [2]byte{}, `{"type":"array","items":{"type":"integer","format":"int64"}}`},
+		{"text", textEnum(0), `{"type":"string"}`},
+		{"text on pointer", &pointerText{}, `{"type":["string","null"]}`},
+		{"opaque JSON", jsonOpaque{}, `{}`},
+		{"JSON with fields", jsonFields{}, `{"$ref":"#/components/schemas/jsonFields"}`},
+		{"time", time.Time{}, `{"type":"string","format":"date-time"}`},
+	} {
+		got, err := json.Marshal(r.schemaFor(reflect.TypeOf(tc.v)))
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: schema = %s (%v), want %s", tc.name, got, err, tc.want)
+		}
+	}
+}

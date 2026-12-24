@@ -273,7 +273,7 @@ Structs passed to `Body` and `Responses` are automatically converted to OpenAPI 
 
 A schema is named after its type. If two packages have a type with the same name, the first one documented keeps the short name and the others are qualified by package: `User` and `admin_User`.
 
-Maps document the type of their values, and `int` is documented as `int64`.
+Maps document the type of their values, and `int` is documented as `int64`. `[]byte` and types with a `MarshalText` method are documented as strings. Types with a `MarshalJSON` method accept any value, unless they are structs with exported fields, which are documented as usual.
 
 ### Struct tags
 
