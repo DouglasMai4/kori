@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: kori
+            dir: .
+          - name: openapi (released kori)
+            dir: openapi
+          # The kori version in openapi/go.mod can lag behind the root module,
+          # so also test openapi against the kori in this commit.
+          - name: openapi (local kori)
+            dir: openapi
+            workspace: true
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ matrix.dir }}/go.mod
+          cache-dependency-path: "**/go.sum"
+      - name: Use local kori
+        if: matrix.workspace
+        working-directory: .
+        run: go work init . ./openapi
+      # ./... includes the examples.
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test -race ./...
