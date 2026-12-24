@@ -77,3 +77,4 @@ What changes:
 - **`SSEWriter.Send`** returns `kori.ErrInvalidSSEEvent` if the `ID` or `Event` has a line break. In `Data`, `\r` now starts a new `data:` line, as `\n` already did.
 - **`NewSSEWriter`** works behind middlewares whose writer only has an `Unwrap` method, and no longer sends the `Connection` header, which HTTP/2 forbids.
 - **404 and 405 responses** of the router can now follow Kori's error format, with [`kori.MuxErrors`](./README.md#custom-error-handler) or [Chi's hooks](./README.md#using-chi).
+- **`kori.GetErrorHandler`** is gone. In middlewares, replace `kori.GetErrorHandler()(w, r, err)` with `kori.HandleError(w, r, err)`, which also follows `kori.OnError`.

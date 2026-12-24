@@ -108,12 +108,6 @@ func HandleError(w http.ResponseWriter, r *http.Request, err error) {
 	h(w, r, err)
 }
 
-// GetErrorHandler returns the default error handler, ignoring OnError.
-// To report an error from a middleware, use HandleError.
-func GetErrorHandler() ErrorHandler {
-	return getErrorHandler()
-}
-
 func defaultErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 	var he *HTTPError
 	if !errors.As(err, &he) {
