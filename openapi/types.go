@@ -93,6 +93,8 @@ type Schema struct {
 	MinItems *int    `json:"minItems,omitempty"`
 	MaxItems *int    `json:"maxItems,omitempty"`
 
+	UniqueItems bool `json:"uniqueItems,omitempty"`
+
 	MinLength *int   `json:"minLength,omitempty"`
 	MaxLength *int   `json:"maxLength,omitempty"`
 	Pattern   string `json:"pattern,omitempty"`

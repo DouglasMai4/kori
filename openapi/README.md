@@ -271,7 +271,7 @@ type Todo struct {
 | Tag | Effect |
 |-----|--------|
 | `json` | Field name in the schema |
-| `validate` | Enriches schema with `minLength`, `maxLength`, `minimum`, `maximum`, `format`, `enum` |
+| `validate` | Enriches schema with `minLength`, `maxLength`, `minItems`, `maxItems`, `minimum`, `maximum`, `format`, `enum` |
 | `doc` | Sets `description` on the schema property |
 | `example` | Sets `example` value (auto-parsed to int/bool when applicable) |
 
@@ -280,18 +280,23 @@ type Todo struct {
 | validate tag | Schema output |
 |---|---|
 | `required` | Added to `required` array (unless field is a pointer) |
-| `min=3` (string) | `minLength: 3` |
-| `max=100` (string) | `maxLength: 100` |
-| `min=1` (numeric) | `minimum: 1` |
-| `max=100` (numeric) | `maximum: 100` |
-| `gt=0` | `exclusiveMinimum: 0` |
-| `lt=100` | `exclusiveMaximum: 100` |
-| `len=10` | `minLength: 10, maxLength: 10` |
+| `min=3`, `gte=3` (string) | `minLength: 3` |
+| `max=100`, `lte=100` (string) | `maxLength: 100` |
+| `min=1`, `gte=1` (numeric) | `minimum: 1` |
+| `max=100`, `lte=100` (numeric) | `maximum: 100` |
+| `min=1`, `max=10` (slice) | `minItems: 1`, `maxItems: 10` |
+| `gt=0` (numeric) | `exclusiveMinimum: 0` |
+| `lt=100` (numeric) | `exclusiveMaximum: 100` |
+| `len=10` (string) | `minLength: 10, maxLength: 10` |
 | `email` | `format: email` |
-| `uuid`, `uuid4` | `format: uuid` |
-| `url`, `uri` | `format: uri` |
-| `datetime` | `format: date-time` |
+| `uuid`, `uuid3`, `uuid4`, `uuid5` | `format: uuid` |
+| `url`, `uri`, `http_url` | `format: uri` |
+| `ipv4`, `ipv6` | `format: ipv4`, `format: ipv6` |
+| `datetime=2006-01-02` | `format: date` |
+| `datetime=2006-01-02T15:04:05Z07:00` | `format: date-time` |
 | `oneof=a b c` | `enum: ["a","b","c"]` |
+| `unique` (slice) | `uniqueItems: true` |
+| `dive,max=30` | The rules after `dive` apply to `items` |
 
 Pointer fields are treated as nullable (`["type", "null"]`) and excluded from `required`.
 

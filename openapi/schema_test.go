@@ -251,7 +251,7 @@ func TestStructSchema_UnexportedEmbeddedFieldsPromoted(t *testing.T) {
 func TestEnrichFromValidate(t *testing.T) {
 	t.Run("string min/max become length", func(t *testing.T) {
 		s := &Schema{Type: "string"}
-		enrichFromValidate(s, "min=2,max=8", reflect.String)
+		enrichFromValidate(s, "min=2,max=8", reflect.TypeFor[string]())
 		if s.MinLength == nil || *s.MinLength != 2 {
 			t.Errorf("MinLength = %v, want 2", s.MinLength)
 		}
@@ -262,7 +262,7 @@ func TestEnrichFromValidate(t *testing.T) {
 
 	t.Run("numeric min/max become minimum/maximum", func(t *testing.T) {
 		s := &Schema{Type: "integer"}
-		enrichFromValidate(s, "min=1,max=5", reflect.Int)
+		enrichFromValidate(s, "min=1,max=5", reflect.TypeFor[int]())
 		if s.Minimum == nil || *s.Minimum != 1 {
 			t.Errorf("Minimum = %v, want 1", s.Minimum)
 		}
@@ -273,7 +273,7 @@ func TestEnrichFromValidate(t *testing.T) {
 
 	t.Run("gt/lt become exclusive bounds", func(t *testing.T) {
 		s := &Schema{Type: "number"}
-		enrichFromValidate(s, "gt=0,lt=100", reflect.Float64)
+		enrichFromValidate(s, "gt=0,lt=100", reflect.TypeFor[float64]())
 		if s.ExclusiveMinimum == nil || *s.ExclusiveMinimum != 0 {
 			t.Errorf("ExclusiveMinimum = %v, want 0", s.ExclusiveMinimum)
 		}
@@ -284,7 +284,7 @@ func TestEnrichFromValidate(t *testing.T) {
 
 	t.Run("len sets both length bounds", func(t *testing.T) {
 		s := &Schema{Type: "string"}
-		enrichFromValidate(s, "len=6", reflect.String)
+		enrichFromValidate(s, "len=6", reflect.TypeFor[string]())
 		if s.MinLength == nil || *s.MinLength != 6 || s.MaxLength == nil || *s.MaxLength != 6 {
 			t.Errorf("len should pin MinLength=MaxLength=6, got min=%v max=%v", s.MinLength, s.MaxLength)
 		}
@@ -292,7 +292,7 @@ func TestEnrichFromValidate(t *testing.T) {
 
 	t.Run("oneof becomes enum", func(t *testing.T) {
 		s := &Schema{Type: "string"}
-		enrichFromValidate(s, "oneof=red green blue", reflect.String)
+		enrichFromValidate(s, "oneof=red green blue", reflect.TypeFor[string]())
 		if len(s.Enum) != 3 || s.Enum[0] != "red" || s.Enum[2] != "blue" {
 			t.Errorf("Enum = %v, want [red green blue]", s.Enum)
 		}
@@ -300,22 +300,56 @@ func TestEnrichFromValidate(t *testing.T) {
 
 	t.Run("format rules", func(t *testing.T) {
 		for rule, want := range map[string]string{
-			"email":    "email",
-			"uuid":     "uuid",
-			"url":      "uri",
-			"datetime": "date-time",
+			"email":                              "email",
+			"uuid":                               "uuid",
+			"url":                                "uri",
+			"datetime=2006-01-02":                "date",
+			"datetime=2006-01-02T15:04:05Z07:00": "date-time",
+			"datetime=15h04":                     "",
 		} {
 			s := &Schema{Type: "string"}
-			enrichFromValidate(s, rule, reflect.String)
+			enrichFromValidate(s, rule, reflect.TypeFor[string]())
 			if s.Format != want {
 				t.Errorf("rule %q: Format = %q, want %q", rule, s.Format, want)
 			}
 		}
 	})
 
+	t.Run("gte/lte document the same limits as min/max", func(t *testing.T) {
+		s := &Schema{Type: "integer"}
+		enrichFromValidate(s, "gte=0,lte=130", reflect.TypeFor[int]())
+		if s.Minimum == nil || *s.Minimum != 0 || s.Maximum == nil || *s.Maximum != 130 {
+			t.Errorf("Minimum = %v, Maximum = %v, want 0 and 130", s.Minimum, s.Maximum)
+		}
+	})
+
+	t.Run("rules after dive apply to the items", func(t *testing.T) {
+		s := &Schema{Type: "array", Items: &Schema{Type: "string"}}
+		enrichFromValidate(s, "omitempty,max=16,dive,max=255", reflect.TypeFor[[]string]())
+		if s.MaxItems == nil || *s.MaxItems != 16 || s.MaxLength != nil {
+			t.Errorf("MaxItems = %v, MaxLength = %v, want 16 and nil", s.MaxItems, s.MaxLength)
+		}
+		if s.Items.MaxLength == nil || *s.Items.MaxLength != 255 {
+			t.Errorf("Items.MaxLength = %v, want 255", s.Items.MaxLength)
+		}
+	})
+
+	t.Run("oneof keeps numbers and quoted words", func(t *testing.T) {
+		s := &Schema{Type: "integer"}
+		enrichFromValidate(s, "oneof=1 2", reflect.TypeFor[int]())
+		if !reflect.DeepEqual(s.Enum, []any{int64(1), int64(2)}) {
+			t.Errorf("Enum = %#v, want numbers", s.Enum)
+		}
+		s = &Schema{Type: "string"}
+		enrichFromValidate(s, "oneof='light blue' red", reflect.TypeFor[string]())
+		if !reflect.DeepEqual(s.Enum, []any{"light blue", "red"}) {
+			t.Errorf("Enum = %#v, want [light blue red]", s.Enum)
+		}
+	})
+
 	t.Run("empty tag is a noop", func(t *testing.T) {
 		s := &Schema{Type: "string"}
-		enrichFromValidate(s, "", reflect.String)
+		enrichFromValidate(s, "", reflect.TypeFor[string]())
 		if s.MinLength != nil || s.Format != "" {
 			t.Error("empty validate tag should not modify schema")
 		}
@@ -414,6 +448,11 @@ func TestIsRequired(t *testing.T) {
 	}
 	if isRequired(typ.Field(1)) {
 		t.Error("pointer B must never be required")
+	}
+	if isRequired(reflect.TypeFor[struct {
+		D []string `validate:"omitempty,dive,required"`
+	}]().Field(0)) {
+		t.Error("required after dive is about the items")
 	}
 	if isRequired(typ.Field(2)) {
 		t.Error("C without 'required' rule should not be required")

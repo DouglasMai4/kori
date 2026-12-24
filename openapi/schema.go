@@ -3,9 +3,13 @@ package openapi
 import (
 	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/douglasmai4/kori/internal/rules"
 )
 
 type registry struct {
@@ -206,91 +210,120 @@ func applyFieldTags(s *Schema, field reflect.StructField) {
 		s.Example = parseExampleValue(ex, baseKind(field.Type))
 	}
 
-	enrichFromValidate(s, field.Tag.Get("validate"), baseKind(field.Type))
+	enrichFromValidate(s, field.Tag.Get("validate"), field.Type)
 }
 
-func enrichFromValidate(s *Schema, tag string, kind reflect.Kind) {
-	if tag == "" {
+// enrichFromValidate documents the `validate` tag of a field of type t. Rules
+// without an OpenAPI equivalent are left out.
+func enrichFromValidate(s *Schema, tag string, t reflect.Type) {
+	parsed, err := rules.Parse(tag)
+	if err != nil {
+		return
+	}
+	enrichFromRules(s, parsed, t)
+}
+
+func enrichFromRules(s *Schema, tag *rules.Tag, t reflect.Type) {
+	if s == nil || s.Ref != "" {
+		return
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	for _, rule := range tag.Rules {
+		switch rule.Name {
+		case "email":
+			s.Format = "email"
+		case "uuid", "uuid3", "uuid4", "uuid5":
+			s.Format = "uuid"
+		case "url", "uri", "http_url":
+			s.Format = "uri"
+		case "ipv4", "ipv6":
+			s.Format = rule.Name
+		case "datetime":
+			switch rule.Param {
+			case time.RFC3339, time.RFC3339Nano:
+				s.Format = "date-time"
+			case time.DateOnly:
+				s.Format = "date"
+			}
+		case "oneof":
+			s.Enum = enumValues(rules.Fields(rule.Param), t.Kind())
+		case "unique":
+			s.UniqueItems = t.Kind() == reflect.Slice || t.Kind() == reflect.Array
+		case "min", "max", "len", "gt", "gte", "lt", "lte":
+			applyLimit(s, rule, t.Kind())
+		}
+	}
+
+	if tag.Dive && s.Items != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) {
+		enrichFromRules(s.Items, tag.Elem, t.Elem())
+	}
+}
+
+// applyLimit documents a limit on the value of a number, the length of a
+// string, or the number of items of a list.
+func applyLimit(s *Schema, rule rules.Rule, kind reflect.Kind) {
+	if isNumericKind(kind) {
+		n, err := strconv.ParseFloat(rule.Param, 64)
+		if err != nil {
+			return
+		}
+		switch rule.Name {
+		case "min", "gte":
+			s.Minimum = &n
+		case "max", "lte":
+			s.Maximum = &n
+		case "gt":
+			s.ExclusiveMinimum = &n
+		case "lt":
+			s.ExclusiveMaximum = &n
+		case "len":
+			s.Minimum, s.Maximum = &n, &n
+		}
 		return
 	}
 
-	for rule := range strings.SplitSeq(tag, ",") {
-		rule = strings.TrimSpace(rule)
-		switch {
-		case rule == "email":
-			s.Format = "email"
-		case rule == "uuid" || rule == "uuid4" || rule == "uuid3" || rule == "uuid5":
-			s.Format = "uuid"
-		case rule == "url" || rule == "uri" || rule == "http_url":
-			s.Format = "uri"
-		case rule == "datetime":
-			s.Format = "date-time"
-
-		case strings.HasPrefix(rule, "min="):
-			n, err := strconv.ParseFloat(rule[4:], 64)
-			if err != nil {
-				continue
-			}
-			if isStringKind(kind) {
-				v := int(n)
-				s.MinLength = &v
-			} else if isNumericKind(kind) {
-				v := float64(n)
-				s.Minimum = &v
-			}
-
-		case strings.HasPrefix(rule, "max="):
-			n, err := strconv.ParseFloat(rule[4:], 64)
-			if err != nil {
-				continue
-			}
-			if isStringKind(kind) {
-				v := int(n)
-				s.MaxLength = &v
-			} else if isNumericKind(kind) {
-				v := float64(n)
-				s.Maximum = &v
-			}
-
-		case strings.HasPrefix(rule, "gt="):
-			n, err := strconv.ParseFloat(rule[3:], 64)
-			if err != nil {
-				continue
-			}
-			if isNumericKind(kind) {
-				v := n
-				s.ExclusiveMinimum = &v
-			}
-
-		case strings.HasPrefix(rule, "lt="):
-			n, err := strconv.ParseFloat(rule[3:], 64)
-			if err != nil {
-				continue
-			}
-			if isNumericKind(kind) {
-				v := n
-				s.ExclusiveMaximum = &v
-			}
-
-		case strings.HasPrefix(rule, "len="):
-			n, err := strconv.Atoi(rule[4:])
-			if err != nil {
-				continue
-			}
-			if isStringKind(kind) {
-				s.MinLength = &n
-				maxN := n
-				s.MaxLength = &maxN
-			}
-
-		case strings.HasPrefix(rule, "oneof="):
-			vals := strings.Fields(rule[6:])
-			s.Enum = make([]any, len(vals))
-			for i, v := range vals {
-				s.Enum[i] = v
-			}
-		}
+	var lower, upper **int
+	switch kind {
+	case reflect.String:
+		lower, upper = &s.MinLength, &s.MaxLength
+	case reflect.Slice, reflect.Array:
+		lower, upper = &s.MinItems, &s.MaxItems
+	default:
+		return
 	}
+
+	n, err := strconv.Atoi(rule.Param)
+	if err != nil {
+		return
+	}
+	switch rule.Name {
+	case "gt":
+		n++
+	case "lt":
+		n--
+	}
+	if n < 0 {
+		return
+	}
+	switch rule.Name {
+	case "min", "gte", "gt":
+		*lower = &n
+	case "max", "lte", "lt":
+		*upper = &n
+	case "len":
+		*lower, *upper = &n, &n
+	}
+}
+
+func enumValues(options []string, kind reflect.Kind) []any {
+	values := make([]any, len(options))
+	for i, option := range options {
+		values[i] = parseExampleValue(option, kind)
+	}
+	return values
 }
 
 func jsonFieldName(f reflect.StructField) string {
@@ -309,12 +342,8 @@ func isRequired(f reflect.StructField) bool {
 	if f.Type.Kind() == reflect.Pointer {
 		return false
 	}
-	for rule := range strings.SplitSeq(f.Tag.Get("validate"), ",") {
-		if strings.TrimSpace(rule) == "required" {
-			return true
-		}
-	}
-	return false
+	tag, err := rules.Parse(f.Tag.Get("validate"))
+	return err == nil && slices.ContainsFunc(tag.Rules, func(r rules.Rule) bool { return r.Name == "required" })
 }
 
 func baseKind(t reflect.Type) reflect.Kind {
@@ -322,10 +351,6 @@ func baseKind(t reflect.Type) reflect.Kind {
 		t = t.Elem()
 	}
 	return t.Kind()
-}
-
-func isStringKind(k reflect.Kind) bool {
-	return k == reflect.String
 }
 
 func isNumericKind(k reflect.Kind) bool {
