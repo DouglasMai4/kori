@@ -3,8 +3,7 @@ module github.com/douglasmai4/kori/openapi
 go 1.26.3
 
 require (
-	github.com/douglasmai4/kori v0.6.0
-	github.com/go-chi/chi/v5 v5.3.0
+	github.com/douglasmai4/kori v0.7.1-0.20261224155908-6a3943f43f8d
 	gopkg.in/yaml.v3 v3.0.1
 )
 

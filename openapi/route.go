@@ -32,16 +32,27 @@ type RouteConfig struct {
 //	}))
 func (s *Spec) Route(cfg RouteConfig) kori.Option {
 	return func(ri *kori.RouteInfo) {
-		op := s.buildOperation(ri.Method, ri.Pattern, s.withDefaults(ri, cfg))
+		path := specPath(ri.Pattern)
+		op := s.buildOperation(ri.Method, path, s.withDefaults(ri, cfg))
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
 
-		if s.paths[ri.Pattern] == nil {
-			s.paths[ri.Pattern] = make(pathItem)
+		if s.paths[path] == nil {
+			s.paths[path] = make(pathItem)
 		}
-		s.paths[ri.Pattern][strings.ToLower(ri.Method)] = op
+		s.paths[path][strings.ToLower(ri.Method)] = op
 	}
+}
+
+// specPath converts a route pattern to an OpenAPI path, dropping the
+// http.ServeMux syntax that OpenAPI lacks: host, "{$}" and "{name...}".
+func specPath(pattern string) string {
+	if i := strings.IndexByte(pattern, '/'); i > 0 {
+		pattern = pattern[i:]
+	}
+	pattern = strings.TrimSuffix(pattern, "{$}")
+	return strings.ReplaceAll(pattern, "...}", "}")
 }
 
 func (s *Spec) buildOperation(method, pattern string, cfg RouteConfig) *Operation {

@@ -26,7 +26,6 @@ package main
 import (
     "net/http"
 
-    "github.com/go-chi/chi/v5"
     "github.com/douglasmai4/kori"
     kopenapi "github.com/douglasmai4/kori/openapi"
 )
@@ -43,9 +42,9 @@ func main() {
         Version: "1.0.0",
     })
 
-    r := chi.NewRouter()
+    mux := http.NewServeMux()
 
-    kori.GET(r, "/todos", listTodos,
+    kori.GET(mux, "/todos", listTodos,
         spec.Route(kopenapi.RouteConfig{
             Summary: "List todos",
             Tags:    []string{"todos"},
@@ -57,10 +56,10 @@ func main() {
     )
 
     // Serve the spec
-    r.Get("/openapi.json", spec.JSONHandler())
-    r.Get("/docs", spec.ScalarHandler("/openapi.json"))
+    mux.Handle("GET /openapi.json", spec.JSONHandler())
+    mux.Handle("GET /docs", spec.ScalarHandler("/openapi.json"))
 
-    http.ListenAndServe(":8080", r)
+    http.ListenAndServe(":8080", mux)
 }
 ```
 
@@ -92,7 +91,7 @@ type ListParams struct {
     Done  string `query:"done" validate:"omitempty,oneof=true false"`
 }
 
-kori.GET(r, "/todos", listTodos,
+kori.GET(mux, "/todos", listTodos,
     spec.Route(kopenapi.RouteConfig{
         OperationID: "listTodos",        // optional — auto-generated if empty
         Summary:     "List todos",
@@ -353,13 +352,13 @@ Version segments (e.g. `v1`, `v2`) are stripped. The last noun is singularized.
 
 ---
 
-## Coexistence with plain Chi
+## Undocumented routes
 
-`kori/openapi` works with any `chi.Router`. Routes without `spec.Route(...)` are simply not documented:
+`kori/openapi` works with any `kori.Router`: `http.ServeMux`, Chi, or a group. Routes without `spec.Route(...)` are simply not documented:
 
 ```go
-r.Get("/health", healthHandler)                      // undocumented
-kori.GET(r, "/todos", listTodos, spec.Route(cfg))    // documented
+mux.HandleFunc("GET /health", healthHandler)          // undocumented
+kori.GET(mux, "/todos", listTodos, spec.Route(cfg))    // documented
 ```
 
 ---

@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/douglasmai4/kori"
-	"github.com/go-chi/chi/v5"
 )
 
 func TestBodyAllowed(t *testing.T) {
@@ -143,7 +142,7 @@ func TestBuildOperation_Metadata(t *testing.T) {
 
 func TestRoute_Integration(t *testing.T) {
 	doc := NewSpec(Config{Title: "T", Version: "1"})
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 
 	kori.GET(r, "/todos", func(w http.ResponseWriter, req *http.Request) error {
 		return kori.NoContent(w)
@@ -170,7 +169,7 @@ func TestRoute_Integration(t *testing.T) {
 
 func TestRoute_Integration_GroupPrefix(t *testing.T) {
 	doc := NewSpec(Config{Title: "T", Version: "1"})
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 
 	api := kori.Group(r, "/api")
 	kori.GET(api, "/health", func(w http.ResponseWriter, req *http.Request) error {
@@ -180,5 +179,21 @@ func TestRoute_Integration_GroupPrefix(t *testing.T) {
 	built := doc.build()
 	if _, ok := built.Paths["/api/health"]; !ok {
 		t.Errorf("paths = %v, want /api/health (prefix-aware)", built.Paths)
+	}
+}
+
+func TestRoute_ServeMuxPatterns(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"/":                          "/",
+		"/{$}":                       "/",
+		"/todos/{$}":                 "/todos/",
+		"/files/{path...}":           "/files/{path}",
+		"api.example.com/todos/{id}": "/todos/{id}",
+	} {
+		doc := NewSpec(Config{})
+		kori.GET(http.NewServeMux(), pattern, noop, doc.Route(RouteConfig{}))
+		if doc.build().Paths[want]["get"] == nil {
+			t.Errorf("%q documented as %v, want %q", pattern, keys(doc.build().Paths), want)
+		}
 	}
 }

@@ -11,8 +11,6 @@ import (
 
 	"github.com/douglasmai4/kori"
 	kopenapi "github.com/douglasmai4/kori/openapi"
-	"github.com/go-chi/chi/v5"
-	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
 type Priority string
@@ -168,7 +166,7 @@ func listTodos(store *Store) kori.Handler {
 
 func getTodo(store *Store) kori.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		id, err := strconv.Atoi(chi.URLParam(r, "id"))
+		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			return kori.BadRequest("id must be an integer")
 		}
@@ -193,7 +191,7 @@ func createTodo(store *Store) kori.Handler {
 
 func updateTodo(store *Store) kori.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		id, err := strconv.Atoi(chi.URLParam(r, "id"))
+		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			return kori.BadRequest("id must be an integer")
 		}
@@ -211,7 +209,7 @@ func updateTodo(store *Store) kori.Handler {
 
 func deleteTodo(store *Store) kori.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		id, err := strconv.Atoi(chi.URLParam(r, "id"))
+		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			return kori.BadRequest("id must be an integer")
 		}
@@ -249,13 +247,11 @@ func main() {
 		},
 	})
 
-	r := chi.NewRouter()
-	r.Use(chimiddleware.Recoverer)
-	r.Use(chimiddleware.Logger)
+	mux := http.NewServeMux()
 
-	kori.GET(r, "/health", health)
+	kori.GET(mux, "/health", health)
 
-	api := kori.Group(r, "/api")
+	api := kori.Group(mux, "/api")
 
 	kori.GET(api, "/todos", listTodos(store),
 		spec.Route(kopenapi.RouteConfig{
@@ -325,9 +321,9 @@ func main() {
 		}),
 	)
 
-	r.Get("/openapi.json", spec.JSONHandler())
-	r.Get("/openapi.yaml", spec.YAMLHandler())
-	r.Get("/docs", spec.ScalarHandler("/openapi.json"))
+	mux.Handle("GET /openapi.json", spec.JSONHandler())
+	mux.Handle("GET /openapi.yaml", spec.YAMLHandler())
+	mux.Handle("GET /docs", spec.ScalarHandler("/openapi.json"))
 
 	log.Info("server started",
 		"addr", ":8080",
@@ -335,8 +331,16 @@ func main() {
 		"spec", "http://localhost:8080/openapi.json",
 	)
 
-	if err := http.ListenAndServe(":8080", r); err != nil {
+	if err := http.ListenAndServe(":8080", logRequests(mux)); err != nil {
 		log.Error("server error", "err", err)
 		os.Exit(1)
 	}
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		slog.Info("request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(start))
+	})
 }

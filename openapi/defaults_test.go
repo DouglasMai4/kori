@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/douglasmai4/kori"
-	"github.com/go-chi/chi/v5"
 )
 
 type envSuccess[T any] struct {
@@ -27,7 +26,7 @@ func noop(w http.ResponseWriter, r *http.Request) error { return nil }
 func TestDefaults_Precedence(t *testing.T) {
 	s := NewSpec(Config{})
 	s.SetDefaultResponses(map[int]any{500: nil, 401: &createReq{}})
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	g := kori.With(r,
 		s.Responses(map[int]any{401: nil, 403: nil}),
 		s.Security(Require("bearer")),
@@ -63,7 +62,7 @@ func TestDefaults_Precedence(t *testing.T) {
 
 func TestDefaults_GroupsDoNotShareState(t *testing.T) {
 	s := NewSpec(Config{})
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	base := kori.With(r, s.Responses(map[int]any{401: nil}))
 	_ = kori.With(base, s.Responses(map[int]any{403: nil}))
 	kori.GET(base, "/x", noop, s.Route(RouteConfig{}))
