@@ -3,19 +3,18 @@ package kori
 import "net/http"
 
 // MuxErrors serves mux, writing its 404 and 405 responses in Kori's error
-// format instead of plain text. They go to onError if given, or else to the
+// format instead of plain text. They go to onError or, if it is nil, to the
 // default handler set with SetErrorHandler.
 //
-//	http.ListenAndServe(":8080", kori.MuxErrors(mux))
+//	http.ListenAndServe(":8080", kori.MuxErrors(mux, nil))
 //	http.ListenAndServe(":8080", kori.MuxErrors(mux, writeAPIError))
 //
 // Only requests that match no route are affected: errors written by handlers
 // stay as they are. A mux with a "/" route matches everything, so it never
 // answers 404 or 405 by itself.
-func MuxErrors(mux *http.ServeMux, onError ...ErrorHandler) http.Handler {
-	handleError := HandleError
-	if len(onError) > 0 {
-		handleError = onError[0]
+func MuxErrors(mux *http.ServeMux, onError ErrorHandler) http.Handler {
+	if onError == nil {
+		onError = HandleError
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -31,10 +30,10 @@ func MuxErrors(mux *http.ServeMux, onError ...ErrorHandler) http.Handler {
 
 		switch res.status {
 		case http.StatusNotFound:
-			handleError(w, r, NotFound("not found"))
+			onError(w, r, NotFound("not found"))
 		case http.StatusMethodNotAllowed:
 			w.Header()["Allow"] = res.header["Allow"]
-			handleError(w, r, NewError(http.StatusMethodNotAllowed, "method not allowed"))
+			onError(w, r, NewError(http.StatusMethodNotAllowed, "method not allowed"))
 		default:
 			mux.ServeHTTP(w, r)
 		}

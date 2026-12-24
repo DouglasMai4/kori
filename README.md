@@ -373,7 +373,7 @@ The most specific one wins: route, then group, then the process-wide default, wh
 The 404 and 405 responses for requests that match no route come from the router, as plain text. `kori.MuxErrors` writes them in the same format as the others:
 
 ```go
-http.ListenAndServe(":8080", kori.MuxErrors(mux))                // default error handler
+http.ListenAndServe(":8080", kori.MuxErrors(mux, nil))           // default error handler
 http.ListenAndServe(":8080", kori.MuxErrors(mux, writeAPIError)) // or your own
 ```
 

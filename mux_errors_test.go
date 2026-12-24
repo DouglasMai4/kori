@@ -38,7 +38,7 @@ func TestMuxErrors(t *testing.T) {
 		{method: "HEAD", target: "/a//b", status: 307, contentType: "text/html; charset=utf-8", location: "/a/b"},
 	} {
 		rec := httptest.NewRecorder()
-		kori.MuxErrors(mux).ServeHTTP(rec, httptest.NewRequest(tc.method, tc.target, nil))
+		kori.MuxErrors(mux, nil).ServeHTTP(rec, httptest.NewRequest(tc.method, tc.target, nil))
 
 		h := rec.Header()
 		if rec.Code != tc.status || rec.Body.String() != tc.body || h.Get("Content-Type") != tc.contentType {
