@@ -35,9 +35,9 @@ func (r *registry) schemaFor(t reflect.Type) *Schema {
 		case reflect.String:
 			s = &Schema{Type: "string"}
 
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32:
+		case reflect.Int8, reflect.Int16, reflect.Int32:
 			s = &Schema{Type: "integer", Format: "int32"}
-		case reflect.Int64:
+		case reflect.Int, reflect.Int64:
 			s = &Schema{Type: "integer", Format: "int64"}
 
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
@@ -56,7 +56,7 @@ func (r *registry) schemaFor(t reflect.Type) *Schema {
 			s = &Schema{Type: "array", Items: items}
 
 		case reflect.Map:
-			s = &Schema{Type: "object", AdditionalProperties: true}
+			s = r.mapSchema(t)
 
 		case reflect.Struct:
 			s = r.structSchema(t)
@@ -75,6 +75,30 @@ func (r *registry) schemaFor(t reflect.Type) *Schema {
 		}
 	}
 
+	return s
+}
+
+func (r *registry) mapSchema(t reflect.Type) *Schema {
+	s := &Schema{Type: "object", AdditionalProperties: true}
+	if t.Elem().Kind() == reflect.Interface {
+		return s
+	}
+
+	// A map type that contains itself has no component to refer to, so its
+	// inner level stays untyped.
+	r.mu.Lock()
+	recursive := r.inProgress[t]
+	r.inProgress[t] = true
+	r.mu.Unlock()
+	if recursive {
+		return s
+	}
+
+	s.AdditionalProperties = r.schemaFor(t.Elem())
+
+	r.mu.Lock()
+	delete(r.inProgress, t)
+	r.mu.Unlock()
 	return s
 }
 
@@ -140,7 +164,7 @@ func (r *registry) buildStructFields(t reflect.Type) *Schema {
 }
 
 // buildStructFieldsWith builds a struct schema, replacing field types found
-// in subst (directly or behind a pointer or slice).
+// in subst (directly or behind a pointer, slice or map).
 func (r *registry) buildStructFieldsWith(t reflect.Type, subst map[reflect.Type]reflect.Type) *Schema {
 	s := &Schema{
 		Type:       "object",
@@ -492,6 +516,10 @@ func substitute(t reflect.Type, subst map[reflect.Type]reflect.Type) reflect.Typ
 	case reflect.Slice:
 		if e := substitute(t.Elem(), subst); e != t.Elem() {
 			return reflect.SliceOf(e)
+		}
+	case reflect.Map:
+		if e := substitute(t.Elem(), subst); e != t.Elem() {
+			return reflect.MapOf(t.Key(), e)
 		}
 	}
 	return t
