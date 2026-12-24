@@ -357,7 +357,7 @@ func TestEnrichFromValidate(t *testing.T) {
 	})
 }
 
-func TestSanitizeSchemaName(t *testing.T) {
+func TestComponentName(t *testing.T) {
 	cases := map[string]string{
 		"User":                              "User",
 		"SuccessResponse[pkg.HomeResponse]": "SuccessResponse_HomeResponse",
@@ -375,12 +375,12 @@ func TestSanitizeSchemaName(t *testing.T) {
 	}
 	valid := regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 	for in, want := range cases {
-		got := sanitizeSchemaName(in)
+		got := componentName(in, 0, 0)
 		if got != want {
-			t.Errorf("sanitizeSchemaName(%q) = %q, want %q", in, got, want)
+			t.Errorf("componentName(%q) = %q, want %q", in, got, want)
 		}
 		if !valid.MatchString(got) {
-			t.Errorf("sanitizeSchemaName(%q) = %q is not a valid component name", in, got)
+			t.Errorf("componentName(%q) = %q is not a valid component name", in, got)
 		}
 	}
 }

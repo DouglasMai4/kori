@@ -271,6 +271,10 @@ curl http://localhost:8080/openapi.json  # see securitySchemes + security in eac
 
 Structs passed to `Body` and `Responses` are automatically converted to OpenAPI schemas and registered under `#/components/schemas/`.
 
+A schema is named after its type. If two packages have a type with the same name, the first one documented keeps the short name and the others are qualified by package: `User` and `admin_User`.
+
+Maps document the type of their values, and `int` is documented as `int64`.
+
 ### Struct tags
 
 ```go
@@ -364,6 +368,8 @@ If `OperationID` is empty, it is generated from the method and path pattern:
 | `/todos` | OPTIONS | `options-todos` |
 
 Version segments (e.g. `v1`, `v2`) are stripped. The last noun is singularized.
+
+Chi patterns are converted to OpenAPI paths: `/users/{id:[0-9]+}` becomes `/users/{id}`, and `/files/*` becomes `/files/{*}`, documented by a `path:"*"` field. The regex of a string parameter becomes its `pattern`.
 
 ---
 

@@ -39,3 +39,12 @@ The two routers also behave differently:
 - **Group middlewares run only on matched routes.** Chi also ran them on 404 and 405 responses and on CORS preflight requests under the prefix. Wrap the router, or use Chi's `r.Use`, for CORS.
 - **Group root**: `/` in a `/users` group serves `/users` only. Chi also served `/users/`.
 - **Middleware order**: everything attached to a parent, including `kori.With` options, now runs before the middlewares of a nested group. Before, all group middlewares ran first.
+
+## Binding and OpenAPI fixes
+
+- **Numbers that overflow their field** now return 400. Before, `?n=300` in an `int8` reached the handler as 44.
+- **`int`** is documented as `int64`, and maps document the type of their values. Regenerate clients built from the spec.
+- **Types with the same name in different packages** get separate schemas, such as `User` and `admin_User`. Before, the first one was used for both.
+- **`NoSecurity` routes** are now documented as public when there is global security.
+- **Form bodies** need `Body: openapi.Form(x)` or `Body: openapi.Multipart(x)`. Unwrapped bodies are still documented as JSON.
+- **Chi regexes and `/*`** no longer appear in OpenAPI paths.
