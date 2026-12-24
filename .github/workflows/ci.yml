@@ -20,6 +20,8 @@ jobs:
             dir: .
           - name: chi
             dir: examples/chi
+          - name: validator
+            dir: examples/validator
           - name: openapi (released kori)
             dir: openapi
           # The kori version in openapi/go.mod can lag behind the root module,

@@ -1,6 +1,6 @@
 # Migrating from v0.7
 
-Kori now registers routes on any router with a `Handle(pattern, handler)` method. `http.ServeMux` is the default, Chi still works, and Kori no longer depends on it. Handlers, binding, responses, and errors are unchanged.
+Kori now registers routes on any router with a `Handle(pattern, handler)` method. `http.ServeMux` is the default, Chi still works, and Kori no longer depends on it. Validation is built in, so the main module has no dependencies. Handlers, binding, responses, and errors are unchanged.
 
 ## Staying on Chi
 
@@ -39,3 +39,23 @@ The two routers also behave differently:
 - **Group middlewares run only on matched routes.** Chi also ran them on 404 and 405 responses and on CORS preflight requests under the prefix. Wrap the router, or use Chi's `r.Use`, for CORS.
 - **Group root**: `/` in a `/users` group serves `/users` only. Chi also served `/users/`.
 - **Middleware order**: everything attached to a parent, including `kori.With` options, now runs before the middlewares of a nested group. Before, all group middlewares ran first.
+
+## Validation
+
+Kori no longer depends on go-playground/validator. Its own validator reads the same `validate` tags and returns the same 422 response, and its results are tested against go-playground/validator. The [README](./README.md#validation-tags) lists the rules it has.
+
+List the tags your project uses with:
+
+```sh
+grep -rhoE 'validate:"[^"]*"' --include='*.go' --exclude-dir=vendor . | sort | uniq -c | sort -rn
+```
+
+If you need a rule that Kori does not have, keep go-playground/validator with `kori.SetValidator`, as in [`examples/validator`](./examples/validator/main.go).
+
+What changes:
+
+- **Invalid tags** still panic, but on the first bind of the struct, even if the field is empty or in a nested struct that is nil.
+- **Messages** of rules that had no message of their own, such as `alpha`, are now readable instead of the raw validator error.
+- **`email`** rejects quoted local parts (`"a b"@example.com`) and domain labels that start or end with a hyphen.
+- **`field`** in the error skips a `json:"-"` tag and uses the `path`, `query`, `header`, or `form` name.
+- **Not included**: `required` rules that point to nested fields (`Inner.Field`), `unique=Field`, and rules missing from the README.

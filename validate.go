@@ -1,61 +1,22 @@
 package kori
 
 import (
-	"errors"
 	"net/http"
 	"reflect"
-	"strings"
-	"sync"
-
-	"github.com/go-playground/validator/v10"
+	"sync/atomic"
 )
 
-var (
-	validatorOnce sync.Once
-	vld           *validator.Validate
-)
+var customValidator atomic.Pointer[func(v any) error]
 
-func getValidator() *validator.Validate {
-	validatorOnce.Do(func() {
-		vld = validator.New(validator.WithRequiredStructEnabled())
-
-		vld.RegisterTagNameFunc(func(f reflect.StructField) string {
-			for _, tag := range []string{"json", "query", "path", "header", "form"} {
-				if v := f.Tag.Get(tag); v != "" {
-					return strings.Split(v, ",")[0]
-				}
-			}
-
-			return f.Name
-		})
-	})
-
-	return vld
-}
-
-func validateStruct(v any) error {
-	if err := getValidator().Struct(v); err != nil {
-		if ve, ok := errors.AsType[validator.ValidationErrors](err); ok {
-			details := make([]ValidationDetail, len(ve))
-
-			for i, fe := range ve {
-				details[i] = ValidationDetail{
-					Field:   fe.Field(),
-					Tag:     fe.Tag(),
-					Param:   fe.Param(),
-					Message: validationMessage(fe),
-				}
-			}
-
-			return &HTTPError{
-				Status:  http.StatusUnprocessableEntity,
-				Message: "validation failed",
-				Details: details,
-			}
-		}
-		return err
+// SetValidator replaces the built-in validator used by every Bind function.
+// fn receives the bind destination, and its error is returned as is: return an
+// *HTTPError to control the response. A nil fn restores the built-in validator.
+func SetValidator(fn func(v any) error) {
+	if fn == nil {
+		customValidator.Store(nil)
+		return
 	}
-	return nil
+	customValidator.Store(&fn)
 }
 
 // ValidationDetail describes a single field validation error.
@@ -67,33 +28,100 @@ type ValidationDetail struct {
 	Message string `json:"message"`
 }
 
-func validationMessage(fe validator.FieldError) string {
-	switch fe.Tag() {
-	case "required":
-		return fe.Field() + " is required"
-	case "min":
-		return fe.Field() + " must be at least " + fe.Param()
-	case "max":
-		return fe.Field() + " must be at most " + fe.Param()
-	case "email":
-		return fe.Field() + " must be a valid email address"
-	case "uuid", "uuid4":
-		return fe.Field() + " must be a valid UUID"
-	case "oneof":
-		return fe.Field() + " must be one of: " + fe.Param()
-	case "url":
-		return fe.Field() + " must be a valid URL"
-	case "gt":
-		return fe.Field() + " must be greater than " + fe.Param()
-	case "gte":
-		return fe.Field() + " must be greater than or equal to " + fe.Param()
-	case "lt":
-		return fe.Field() + " must be less than " + fe.Param()
-	case "lte":
-		return fe.Field() + " must be less than or equal to " + fe.Param()
-	case "len":
-		return fe.Field() + " must have exactly " + fe.Param() + " characters"
-	default:
-		return fe.Error()
+// validateStruct panics if a `validate` tag is invalid, since that is a bug in
+// the program and ignoring the tag would let bad input through.
+func validateStruct(v any) error {
+	if fn := customValidator.Load(); fn != nil {
+		return (*fn)(v)
 	}
+
+	rv := reflect.ValueOf(v)
+	for rv.Kind() == reflect.Pointer {
+		rv = rv.Elem()
+	}
+
+	var run validation
+	run.structFields(rv)
+
+	if len(run.details) == 0 {
+		return nil
+	}
+
+	return &HTTPError{
+		Status:  http.StatusUnprocessableEntity,
+		Message: "validation failed",
+		Details: run.details,
+	}
+}
+
+func validationMessage(field, tag, param string) string {
+	switch tag {
+	case "required", "required_if", "required_unless", "required_with",
+		"required_with_all", "required_without", "required_without_all":
+		return field + " is required"
+	case "min":
+		return field + " must be at least " + param
+	case "max":
+		return field + " must be at most " + param
+	case "email":
+		return field + " must be a valid email address"
+	case "uuid", "uuid3", "uuid4", "uuid5":
+		return field + " must be a valid UUID"
+	case "oneof":
+		return field + " must be one of: " + param
+	case "url", "uri", "http_url":
+		return field + " must be a valid URL"
+	case "gt", "gtfield":
+		return field + " must be greater than " + orNow(param)
+	case "gte", "gtefield":
+		return field + " must be greater than or equal to " + orNow(param)
+	case "lt", "ltfield":
+		return field + " must be less than " + orNow(param)
+	case "lte", "ltefield":
+		return field + " must be less than or equal to " + orNow(param)
+	case "len":
+		return field + " must have exactly " + param + " characters"
+	case "eq", "eqfield":
+		return field + " must be equal to " + param
+	case "ne", "nefield":
+		return field + " must not be equal to " + param
+	case "alpha":
+		return field + " must contain only letters"
+	case "alphanum":
+		return field + " must contain only letters and numbers"
+	case "numeric", "number":
+		return field + " must be a number"
+	case "boolean":
+		return field + " must be a boolean"
+	case "lowercase":
+		return field + " must be lowercase"
+	case "uppercase":
+		return field + " must be uppercase"
+	case "contains":
+		return field + " must contain " + param
+	case "excludes":
+		return field + " must not contain " + param
+	case "startswith":
+		return field + " must start with " + param
+	case "endswith":
+		return field + " must end with " + param
+	case "datetime":
+		return field + " must match the format " + param
+	case "e164":
+		return field + " must be a valid E.164 phone number"
+	case "ip", "ipv4", "ipv6":
+		return field + " must be a valid IP address"
+	case "unique":
+		return field + " must not have duplicates"
+	default:
+		return field + " is invalid"
+	}
+}
+
+// orNow names the reference of time comparisons, which take no parameter.
+func orNow(param string) string {
+	if param == "" {
+		return "the current time"
+	}
+	return param
 }

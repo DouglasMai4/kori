@@ -261,7 +261,7 @@ Fields of embedded structs are bound as well. `dst` must be a non-nil pointer to
 
 ### Validation tags
 
-Any [go-playground/validator](https://github.com/go-playground/validator) tag works:
+Kori validates with its own small validator, which reads the same tags as [go-playground/validator](https://github.com/go-playground/validator):
 
 ```go
 validate:"required"
@@ -271,6 +271,22 @@ validate:"required,uuid4"
 validate:"omitempty,oneof=low medium high"
 validate:"min=1,max=100"
 ```
+
+| Rules | Applies to |
+|---|---|
+| `required`, `omitempty`, `omitnil` | Any type |
+| `min`, `max`, `len`, `gt`, `gte`, `lt`, `lte`, `eq`, `ne` | Value of numbers, length of strings, slices, and maps. Without a parameter, `gt`, `gte`, `lt`, and `lte` compare a `time.Time` with now |
+| `oneof=a b 'c d'` | Strings and integers |
+| `email`, `url`, `uri`, `http_url`, `uuid`, `uuid3`, `uuid4`, `uuid5`, `ip`, `ipv4`, `ipv6`, `e164`, `datetime=2006-01-02` | Strings and types with a `String` method |
+| `alpha`, `alphanum`, `numeric`, `number`, `boolean`, `lowercase`, `uppercase`, `contains`, `excludes`, `startswith`, `endswith` | Strings and types with a `String` method |
+| `unique` | Slices and maps |
+| `dive`, `keys`, `endkeys` | Rules after `dive` validate each element: `max=10,dive,max=30` |
+| `eqfield`, `nefield`, `gtfield`, `gtefield`, `ltfield`, `ltefield` | Another field of the same struct |
+| `required_if`, `required_unless`, `required_with`, `required_with_all`, `required_without`, `required_without_all` | Other fields of the same struct |
+
+Join rules with `|` to accept any of them: `email|e164`. Nested structs are always validated, and slices of structs only with `dive`.
+
+An unknown rule, or one that does not support the field's type, panics the first time the struct is bound, so it is never silently ignored. For other rules, plug in your own validator with `kori.SetValidator`; [`examples/validator`](./examples/validator/main.go) does it with go-playground/validator.
 
 Validation errors return 422 with per-field details:
 
@@ -490,6 +506,8 @@ Kori itself does not depend on Chi. Path params are read with `r.PathValue`, whi
 - [`examples/sse/main.go`](./examples/sse/main.go) — server-sent events with `NewSSEWriter`.
 
 - [`examples/chi/main.go`](./examples/chi/main.go) — Kori on a Chi router, in its own module.
+
+- [`examples/validator/main.go`](./examples/validator/main.go) — go-playground/validator in place of the built-in validator, in its own module.
 
 ```bash
 cd examples/todos && go run .
