@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-
-	"github.com/go-chi/chi/v5"
 )
 
 // ErrInvalidBindTarget is returned when the Bind destination is not a non-nil pointer to a struct.
@@ -42,7 +40,7 @@ func BindQuery(r *http.Request, dst any) error {
 	return validateStruct(dst)
 }
 
-// BindPath decodes chi URL parameters into dst and validates it.
+// BindPath decodes path parameters (http.Request.PathValue) into dst and validates it.
 // dst must be a pointer to a struct with `path` tags.
 //
 //	var params UserParams
@@ -132,7 +130,7 @@ func decodePath(r *http.Request, dst any) error {
 		tag:       "path",
 		errPrefix: "invalid path param: ",
 		get: func(key string) (string, bool) {
-			v := chi.URLParam(r, key)
+			v := r.PathValue(key)
 			return v, v != ""
 		},
 	})

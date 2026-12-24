@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/douglasmai4/kori"
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 )
 
 type Todo struct {
@@ -192,18 +190,13 @@ func main() {
 	todoStore.create("Build a REST API")
 	todoStore.create("Write tests")
 
-	r := chi.NewRouter()
+	mux := http.NewServeMux()
 
-	r.Use(middleware.RequestID)
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(30 * time.Second))
+	mux.HandleFunc("GET /health", healthCheck)
 
-	r.Get("/health", healthCheck)
+	kori.GET(mux, "/version", versionHandler)
 
-	kori.GET(r, "/version", versionHandler)
-
-	api := kori.Group(r, "/api")
+	api := kori.Group(mux, "/api")
 
 	kori.GET(api, "/todos", listTodos(todoStore))
 	kori.POST(api, "/todos", createTodo(todoStore))
@@ -223,7 +216,7 @@ func main() {
 	}
 
 	log.Printf("server starting on :%s", port)
-	if err := http.ListenAndServe(":"+port, r); err != nil {
+	if err := http.ListenAndServe(":"+port, logRequests(mux)); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -398,5 +391,13 @@ func adminAuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		log.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start))
 	})
 }

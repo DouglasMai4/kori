@@ -18,6 +18,8 @@ jobs:
         include:
           - name: kori
             dir: .
+          - name: chi
+            dir: examples/chi
           - name: openapi (released kori)
             dir: openapi
           # The kori version in openapi/go.mod can lag behind the root module,

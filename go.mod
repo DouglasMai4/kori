@@ -2,10 +2,7 @@ module github.com/douglasmai4/kori
 
 go 1.26.3
 
-require (
-	github.com/go-chi/chi/v5 v5.3.0
-	github.com/go-playground/validator/v10 v10.30.3
-)
+require github.com/go-playground/validator/v10 v10.30.3
 
 require (
 	github.com/gabriel-vasile/mimetype v1.4.13 // indirect

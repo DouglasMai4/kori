@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func asHTTPError(t *testing.T, err error) *HTTPError {
@@ -140,7 +138,7 @@ func TestBindPath_Scalars(t *testing.T) {
 		Slug string `path:"slug"`
 	}
 
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	var captured Params
 	var bindErr error
 	GET(r, "/items/{id}/{slug}", func(w http.ResponseWriter, req *http.Request) error {
@@ -164,7 +162,7 @@ func TestBindPath_InvalidReturns400(t *testing.T) {
 		ID int `path:"id"`
 	}
 
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	var bindErr error
 	GET(r, "/items/{id}", func(w http.ResponseWriter, req *http.Request) error {
 		var p Params
@@ -315,7 +313,7 @@ func TestBind_CombinesPathQueryHeader(t *testing.T) {
 		Trace string `header:"X-Trace"`
 	}
 
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	var captured Params
 	var bindErr error
 	GET(r, "/x/{id}", func(w http.ResponseWriter, req *http.Request) error {
@@ -471,7 +469,7 @@ func TestBind_EmbeddedStructs(t *testing.T) {
 		Q  string `query:"q"`
 	}
 
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	var captured Params
 	var bindErr error
 	GET(r, "/items/{id}", func(w http.ResponseWriter, req *http.Request) error {

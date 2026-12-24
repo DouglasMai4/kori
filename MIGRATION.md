@@ -1,0 +1,41 @@
+# Migrating from v0.7
+
+Kori now registers routes on any router with a `Handle(pattern, handler)` method. `http.ServeMux` is the default, Chi still works, and Kori no longer depends on it. Handlers, binding, responses, and errors are unchanged.
+
+## Staying on Chi
+
+Keep `chi.NewRouter()` and every `kori.GET(r, ...)` call as they are. Only code that used a Kori group as a Chi router changes:
+
+| Before | After |
+|---|---|
+| `func routes(r *kori.Router)` | `func routes(r kori.Router)` |
+| `func routes(r chi.Router)` called with a group | `func routes(r kori.Router)` |
+| `api.Use(mw)` | `kori.Group(r, "/api", mw)` or `kori.With(api, kori.Use(mw))` |
+| `api.Get("/x", h)` | `api.Handle("GET /x", http.HandlerFunc(h))` |
+| `api.Route("/x", func(r chi.Router) {...})` | `x := kori.Group(api, "/x")` |
+
+If your project imports Chi, run `go get github.com/go-chi/chi/v5` so that it is a direct dependency.
+
+## Moving to net/http
+
+| Chi | net/http |
+|---|---|
+| `chi.NewRouter()` | `http.NewServeMux()` |
+| `chi.URLParam(r, "id")` | `r.PathValue("id")` |
+| `r.Get("/x", h)` | `mux.HandleFunc("GET /x", h)` |
+| `r.Use(a, b)` | `a(b(mux))` when starting the server |
+| `/files/*` | `/files/{path...}` |
+| `kori.GET(r, "/", home)` | `kori.GET(mux, "/{$}", home)` |
+
+The two routers also behave differently:
+
+- **Regex and partial segments** (`/{id:[0-9]+}`, `/{id}.json`) do not exist in `http.ServeMux`. Validate with `BindPath`, or stay on Chi.
+- **Trailing slash**: `/users/` matches everything under it.
+- **`HEAD`** is answered by `GET` routes. Chi returns 405.
+- **Overlapping patterns** where neither is more specific, such as `/users/{id}` and `/{kind}/me`, panic at startup.
+
+## Changes on both routers
+
+- **Group middlewares run only on matched routes.** Chi also ran them on 404 and 405 responses and on CORS preflight requests under the prefix. Wrap the router, or use Chi's `r.Use`, for CORS.
+- **Group root**: `/` in a `/users` group serves `/users` only. Chi also served `/users/`.
+- **Middleware order**: everything attached to a parent, including `kori.With` options, now runs before the middlewares of a nested group. Before, all group middlewares ran first.
