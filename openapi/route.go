@@ -43,7 +43,7 @@ func (s *Spec) Route(cfg RouteConfig) kori.Option {
 		applyConstraints(op.Parameters, constraints)
 
 		docs, _ := ri.Value(contract.DocsKey{}).([]any)
-		ri.Set(contract.DocsKey{}, append(slices.Clip(docs), &routeDocs{s, ri.Method, path, cfg, op}))
+		ri.Set(contract.DocsKey{}, append(slices.Clip(docs), &routeDocs{spec: s, method: ri.Method, path: path, cfg: cfg, op: op}))
 
 		s.mu.Lock()
 		defer s.mu.Unlock()

@@ -275,12 +275,12 @@ curl http://localhost:8080/openapi.json  # see securitySchemes + security in eac
 
 ## Checking the documentation in tests
 
-`RouteConfig` repeats what the handler already does, so the two can drift apart. `Check` makes your tests fail when they do. Wrap the router with it and send the same requests as before:
+`RouteConfig` repeats what the handler already does, so the two can drift apart. The `openapitest` package makes your tests fail when they do. Wrap the router with `openapitest.Check` and send the same requests as before:
 
 ```go
 func TestCreateTodo(t *testing.T) {
-    mux, doc := newAPI()
-    api := doc.Check(t, mux)
+    mux, doc := newAPI() // your function that registers the routes
+    api := openapitest.Check(t, doc, mux)
 
     req := httptest.NewRequest("POST", "/todos", strings.NewReader(`{"title":"Buy milk"}`))
     rec := httptest.NewRecorder()
@@ -295,7 +295,7 @@ POST /todos does not match its documentation:
   response 409: not documented, only 201, 422
 ```
 
-It also works with a server: `httptest.NewServer(doc.Check(t, mux))`.
+It also works with a server: `httptest.NewServer(openapitest.Check(t, doc, mux))`.
 
 | | Compared with `RouteConfig` |
 |---|---|

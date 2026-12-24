@@ -1,4 +1,4 @@
-package openapi
+package openapitest_test
 
 import (
 	"compress/gzip"
@@ -13,9 +13,12 @@ import (
 	"testing"
 
 	"github.com/douglasmai4/kori"
+	"github.com/douglasmai4/kori/openapi"
+	"github.com/douglasmai4/kori/openapi/openapitest"
 )
 
 type fakeT struct {
+	testing.TB
 	errors   []string
 	cleanups []func()
 }
@@ -110,113 +113,113 @@ func TestCheck(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		method      string
-		cfg         RouteConfig
+		cfg         openapi.RouteConfig
 		handler     kori.Handler
 		url         string
 		body        string
 		contentType string
 		want        []string // substrings of the report; none means no report
 	}{
-		{name: "matching response", cfg: RouteConfig{Responses: todo},
+		{name: "matching response", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendJSON(200, checkedTodo{ID: 1})},
-		{name: "matching response through a map", cfg: RouteConfig{Responses: todo},
+		{name: "matching response through a map", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendJSON(200, map[string]any{"id": 1, "title": "a"})},
-		{name: "matching list", cfg: RouteConfig{Responses: map[int]any{200: []checkedTodo{}}},
+		{name: "matching list", cfg: openapi.RouteConfig{Responses: map[int]any{200: []checkedTodo{}}},
 			handler: sendJSON(200, []*checkedTodo{{ID: 1}})},
-		{name: "raw body", cfg: RouteConfig{Responses: todo},
+		{name: "raw body", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendRaw("application/json", `{"id":1,"title":"a"}`)},
-		{name: "problem json", cfg: RouteConfig{Responses: todo},
+		{name: "problem json", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendRaw("application/problem+json", `{"id":1}`),
 			want:    []string{"title: documented but not sent"}},
-		{name: "undocumented status", cfg: RouteConfig{Responses: todo},
+		{name: "undocumented status", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendJSON(201, checkedTodo{}),
 			want:    []string{"GET /todos/{id} does not match its documentation:", "response 201: not documented, only 200"}},
-		{name: "undocumented error", cfg: RouteConfig{Responses: todo},
+		{name: "undocumented error", cfg: openapi.RouteConfig{Responses: todo},
 			handler: func(http.ResponseWriter, *http.Request) error { return kori.NotFound("no") },
 			want:    []string{"response 404: not documented, only 200"}},
-		{name: "documented error", cfg: RouteConfig{Responses: map[int]any{404: kori.HTTPError{}}},
+		{name: "documented error", cfg: openapi.RouteConfig{Responses: map[int]any{404: kori.HTTPError{}}},
 			handler: func(http.ResponseWriter, *http.Request) error { return kori.NotFound("no", "details") }},
-		{name: "error without a body", cfg: RouteConfig{Responses: map[int]any{404: nil}},
+		{name: "error without a body", cfg: openapi.RouteConfig{Responses: map[int]any{404: nil}},
 			handler: func(http.ResponseWriter, *http.Request) error { return kori.NotFound("no") },
 			want:    []string{"response 404: documented without a body, handler sends JSON (SetErrorEnvelope"}},
-		{name: "wrong field type", cfg: RouteConfig{Responses: todo},
+		{name: "wrong field type", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendJSON(200, wrongType{ID: "1"}),
-			want:    []string{"response 200: documented as openapi.checkedTodo", "id: documented as integer, sent as string"}},
-		{name: "extra field", cfg: RouteConfig{Responses: todo},
+			want:    []string{"response 200: documented as openapitest_test.checkedTodo", "id: documented as integer, sent as string"}},
+		{name: "extra field", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendJSON(200, extraField{Secret: "x"}),
 			want:    []string{"secret: sent but not documented"}},
-		{name: "extra field in list", cfg: RouteConfig{Responses: map[int]any{200: []checkedTodo{}}},
+		{name: "extra field in list", cfg: openapi.RouteConfig{Responses: map[int]any{200: []checkedTodo{}}},
 			handler: sendJSON(200, []extraField{{}, {}}),
 			want:    []string{"\n    [].secret: sent but not documented"}},
-		{name: "missing field", cfg: RouteConfig{Responses: todo},
+		{name: "missing field", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendJSON(200, map[string]any{"id": 1}),
 			want:    []string{"title: documented but not sent"}},
-		{name: "nil slice", cfg: RouteConfig{Responses: map[int]any{200: []checkedTodo{}}},
+		{name: "nil slice", cfg: openapi.RouteConfig{Responses: map[int]any{200: []checkedTodo{}}},
 			handler: sendJSON(200, []checkedTodo(nil)),
 			want:    []string{"documented as array, sent as null"}},
-		{name: "no body", cfg: RouteConfig{Responses: todo},
+		{name: "no body", cfg: openapi.RouteConfig{Responses: todo},
 			handler: func(w http.ResponseWriter, _ *http.Request) error { w.WriteHeader(200); return nil },
 			want:    []string{"handler sends no body"}},
-		{name: "not JSON", cfg: RouteConfig{Responses: todo},
+		{name: "not JSON", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendRaw("text/plain", `{}`),
 			want:    []string{"in application/json, handler sends text/plain"}},
-		{name: "no content type", cfg: RouteConfig{Responses: todo},
+		{name: "no content type", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendRaw("", `{}`),
 			want:    []string{"handler sends a body without a Content-Type"}},
-		{name: "invalid JSON", cfg: RouteConfig{Responses: todo},
+		{name: "invalid JSON", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendRaw("application/json", `{"id":1`),
 			want:    []string{"not a valid JSON document"}},
-		{name: "text without documented body", cfg: RouteConfig{Responses: map[int]any{200: nil}},
+		{name: "text without documented body", cfg: openapi.RouteConfig{Responses: map[int]any{200: nil}},
 			handler: sendRaw("text/plain", "ok")},
 		{name: "no documented responses", handler: sendJSON(418, 1)},
 
-		{name: "same query type", cfg: RouteConfig{Params: listTodos{}, Responses: ok},
+		{name: "same query type", cfg: openapi.RouteConfig{Params: listTodos{}, Responses: ok},
 			handler: bindThen(kori.BindQuery, &listTodos{}, noContent)},
-		{name: "path read by hand", cfg: RouteConfig{Params: pathAndQuery{}, Responses: ok},
+		{name: "path read by hand", cfg: openapi.RouteConfig{Params: pathAndQuery{}, Responses: ok},
 			handler: bindThen(kori.BindQuery, &listTodos{}, noContent)},
-		{name: "Bind reads every source", cfg: RouteConfig{Params: pathAndQuery{}, Responses: ok},
+		{name: "Bind reads every source", cfg: openapi.RouteConfig{Params: pathAndQuery{}, Responses: ok},
 			handler: bindThen(kori.Bind, &pathAndQuery{}, noContent)},
-		{name: "other query type", cfg: RouteConfig{Params: listTodos{}, Responses: ok},
+		{name: "other query type", cfg: openapi.RouteConfig{Params: listTodos{}, Responses: ok},
 			handler: bindThen(kori.BindQuery, &otherQuery{}, noContent),
-			want: []string{"params: documented as openapi.listTodos, handler binds openapi.otherQuery",
+			want: []string{"params: documented as openapitest_test.listTodos, handler binds openapitest_test.otherQuery",
 				"query offset: read but not documented", "query page: documented but not read by any Bind"}},
-		{name: "query checked when binding fails", cfg: RouteConfig{Responses: map[int]any{400: kori.HTTPError{}}},
+		{name: "query checked when binding fails", cfg: openapi.RouteConfig{Responses: map[int]any{400: kori.HTTPError{}}},
 			url: "/todos/1?page=x", handler: bindThen(kori.BindQuery, &listTodos{}, noContent),
 			want: []string{"query page: read but not documented"}},
-		{name: "path type", cfg: RouteConfig{Params: pathAndQuery{}, Responses: ok},
+		{name: "path type", cfg: openapi.RouteConfig{Params: pathAndQuery{}, Responses: ok},
 			handler: bindThen(kori.BindPath, &stringID{}, noContent),
 			want:    []string{`path id: documented as {"type":"integer","format":"int64"}, read as string`}},
-		{name: "header case", cfg: RouteConfig{Params: tenantDocs{}, Responses: ok},
+		{name: "header case", cfg: openapi.RouteConfig{Params: tenantDocs{}, Responses: ok},
 			handler: bindThen(kori.BindHeader, &tenant{}, noContent)},
-		{name: "undocumented header", cfg: RouteConfig{Responses: ok},
+		{name: "undocumented header", cfg: openapi.RouteConfig{Responses: ok},
 			handler: bindThen(kori.BindHeader, &tenant{}, noContent),
 			want:    []string{"header X-Tenant: read but not documented"}},
 
-		{name: "same body", method: "POST", cfg: RouteConfig{Body: &createTodo{}, Responses: ok},
+		{name: "same body", method: "POST", cfg: openapi.RouteConfig{Body: &createTodo{}, Responses: ok},
 			body: `{"title":"a"}`, handler: bindThen(kori.BindJSON, &createTodo{}, noContent)},
-		{name: "body with other fields", method: "POST", cfg: RouteConfig{Body: createTodo{}, Responses: ok},
+		{name: "body with other fields", method: "POST", cfg: openapi.RouteConfig{Body: createTodo{}, Responses: ok},
 			body: `{"title":"a"}`, handler: bindThen(kori.BindJSON, &extraBody{}, noContent),
-			want: []string{"request body: documented as openapi.createTodo, handler binds openapi.extraBody",
+			want: []string{"request body: documented as openapitest_test.createTodo, handler binds openapitest_test.extraBody",
 				"done: read but not documented"}},
-		{name: "documented field not read", method: "POST", cfg: RouteConfig{Body: extraBody{}, Responses: ok},
+		{name: "documented field not read", method: "POST", cfg: openapi.RouteConfig{Body: extraBody{}, Responses: ok},
 			body: `{"title":"a"}`, handler: bindThen(kori.BindJSON, &createTodo{}, noContent),
 			want: []string{"done: documented but not read"}},
-		{name: "body with other limits", method: "POST", cfg: RouteConfig{Body: createTodo{}, Responses: ok},
+		{name: "body with other limits", method: "POST", cfg: openapi.RouteConfig{Body: createTodo{}, Responses: ok},
 			body: `{"title":"a"}`, handler: bindThen(kori.BindJSON, &looseLimit{}, noContent),
 			want: []string{`title: documented as {"type":"string","maxLength":100}, read as {"type":"string","maxLength":50}`}},
-		{name: "undocumented body", method: "POST", cfg: RouteConfig{Responses: ok},
+		{name: "undocumented body", method: "POST", cfg: openapi.RouteConfig{Responses: ok},
 			body: `{"title":"a"}`, handler: bindThen(kori.BindJSON, &createTodo{}, noContent),
-			want: []string{"request body: not documented, handler binds openapi.createTodo as application/json"}},
-		{name: "body of DELETE", method: "DELETE", cfg: RouteConfig{Body: createTodo{}, Responses: ok},
+			want: []string{"request body: not documented, handler binds openapitest_test.createTodo as application/json"}},
+		{name: "body of DELETE", method: "DELETE", cfg: openapi.RouteConfig{Body: createTodo{}, Responses: ok},
 			body: `{"title":"a"}`, handler: bindThen(kori.BindJSON, &createTodo{}, noContent),
 			want: []string{"bodies of DELETE routes are left out of the spec"}},
-		{name: "form", method: "POST", cfg: RouteConfig{Body: Form(form{}), Responses: ok},
-			body: formBody, contentType: formMediaType, handler: bindThen(kori.BindForm, &form{}, noContent)},
-		{name: "form with other fields", method: "POST", cfg: RouteConfig{Body: Form(upload{}), Responses: ok},
-			body: formBody, contentType: formMediaType, handler: bindThen(kori.BindForm, &form{}, noContent),
+		{name: "form", method: "POST", cfg: openapi.RouteConfig{Body: openapi.Form(form{}), Responses: ok},
+			body: formBody, contentType: "application/x-www-form-urlencoded", handler: bindThen(kori.BindForm, &form{}, noContent)},
+		{name: "form with other fields", method: "POST", cfg: openapi.RouteConfig{Body: openapi.Form(upload{}), Responses: ok},
+			body: formBody, contentType: "application/x-www-form-urlencoded", handler: bindThen(kori.BindForm, &form{}, noContent),
 			want: []string{"file: documented but not read"}},
-		{name: "form documented as JSON", method: "POST", cfg: RouteConfig{Body: form{}, Responses: ok},
-			body: formBody, contentType: formMediaType, handler: bindThen(kori.BindForm, &form{}, noContent),
+		{name: "form documented as JSON", method: "POST", cfg: openapi.RouteConfig{Body: form{}, Responses: ok},
+			body: formBody, contentType: "application/x-www-form-urlencoded", handler: bindThen(kori.BindForm, &form{}, noContent),
 			want: []string{"request body: documented as application/json, handler binds application/x-www-form-urlencoded"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -228,7 +231,7 @@ func TestCheck(t *testing.T) {
 				target = "/todos/1"
 			}
 
-			doc := NewSpec(Config{})
+			doc := openapi.NewSpec(openapi.Config{})
 			mux := http.NewServeMux()
 			ft := &fakeT{}
 
@@ -246,7 +249,7 @@ func TestCheck(t *testing.T) {
 			if tc.contentType != "" {
 				req.Header.Set("Content-Type", tc.contentType)
 			}
-			doc.Check(ft, mux).ServeHTTP(httptest.NewRecorder(), req)
+			openapitest.Check(ft, doc, mux).ServeHTTP(httptest.NewRecorder(), req)
 
 			got := strings.Join(ft.errors, "\n")
 			if len(tc.want) == 0 && got != "" {
@@ -262,20 +265,20 @@ func TestCheck(t *testing.T) {
 }
 
 func TestCheck_Report(t *testing.T) {
-	doc := NewSpec(Config{})
+	doc := openapi.NewSpec(openapi.Config{})
 	mux := http.NewServeMux()
-	kori.GET(mux, "/a", sendJSON(200, map[string]any{"id": "1"}), doc.Route(RouteConfig{
+	kori.GET(mux, "/a", sendJSON(200, map[string]any{"id": "1"}), doc.Route(openapi.RouteConfig{
 		Responses: map[int]any{200: checkedTodo{}},
 	}))
 
 	ft := &fakeT{}
-	h := doc.Check(ft, mux)
+	h := openapitest.Check(ft, doc, mux)
 	for range 2 {
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/a", nil))
 	}
 
 	want := `GET /a does not match its documentation:
-  response 200: documented as openapi.checkedTodo
+  response 200: documented as openapitest_test.checkedTodo
     id: documented as integer, sent as string
     title: documented but not sent`
 	if len(ft.errors) != 1 || ft.errors[0] != want {
@@ -284,12 +287,12 @@ func TestCheck_Report(t *testing.T) {
 }
 
 func TestCheck_StopsWithTheTest(t *testing.T) {
-	doc := NewSpec(Config{})
+	doc := openapi.NewSpec(openapi.Config{})
 	mux := http.NewServeMux()
-	kori.GET(mux, "/a", noContent, doc.Route(RouteConfig{Responses: map[int]any{200: nil}}))
+	kori.GET(mux, "/a", noContent, doc.Route(openapi.RouteConfig{Responses: map[int]any{200: nil}}))
 
 	ft := &fakeT{}
-	h := doc.Check(ft, mux)
+	h := openapitest.Check(ft, doc, mux)
 	for _, f := range ft.cleanups {
 		f()
 	}
@@ -308,8 +311,8 @@ func TestCheck_Envelopes(t *testing.T) {
 		Error string `json:"error"`
 	}
 
-	doc := NewSpec(Config{})
-	doc.SetSuccessEnvelope(envelope[Data]{})
+	doc := openapi.NewSpec(openapi.Config{})
+	doc.SetSuccessEnvelope(envelope[openapi.Data]{})
 	doc.SetErrorEnvelope(failure{})
 	doc.SetDefaultResponses(map[int]any{500: nil})
 
@@ -317,11 +320,11 @@ func TestCheck_Envelopes(t *testing.T) {
 	api := kori.With(mux, kori.OnError(func(w http.ResponseWriter, _ *http.Request, err error) {
 		_ = kori.JSON(w, 500, failure{err.Error()})
 	}))
-	cfg := RouteConfig{Responses: map[int]any{200: checkedTodo{}}}
+	cfg := openapi.RouteConfig{Responses: map[int]any{200: checkedTodo{}}}
 	kori.GET(api, "/wrapped", sendJSON(200, envelope[checkedTodo]{Success: true}), doc.Route(cfg))
 	kori.GET(api, "/bare", sendJSON(200, checkedTodo{}), doc.Route(cfg))
-	kori.GET(api, "/raw", sendJSON(200, checkedTodo{}), doc.Route(RouteConfig{
-		Responses: map[int]any{200: Raw(checkedTodo{})},
+	kori.GET(api, "/raw", sendJSON(200, checkedTodo{}), doc.Route(openapi.RouteConfig{
+		Responses: map[int]any{200: openapi.Raw(checkedTodo{})},
 	}))
 	kori.GET(api, "/error", func(http.ResponseWriter, *http.Request) error { return io.EOF }, doc.Route(cfg))
 	kori.GET(mux, "/other-error", func(http.ResponseWriter, *http.Request) error { return io.EOF }, doc.Route(cfg))
@@ -330,7 +333,7 @@ func TestCheck_Envelopes(t *testing.T) {
 		"/wrapped": false, "/bare": true, "/raw": false, "/error": false, "/other-error": true,
 	} {
 		ft := &fakeT{}
-		doc.Check(ft, mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", path, nil))
+		openapitest.Check(ft, doc, mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", path, nil))
 		if (len(ft.errors) > 0) != reported {
 			t.Errorf("%s: reported %q, want a report: %v", path, ft.errors, reported)
 		}
@@ -338,7 +341,7 @@ func TestCheck_Envelopes(t *testing.T) {
 }
 
 func TestCheck_GroupMiddlewareResponse(t *testing.T) {
-	doc := NewSpec(Config{})
+	doc := openapi.NewSpec(openapi.Config{})
 	mux := http.NewServeMux()
 	deny := func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -346,28 +349,28 @@ func TestCheck_GroupMiddlewareResponse(t *testing.T) {
 		})
 	}
 	authed := kori.Group(mux, "/api", deny)
-	kori.GET(authed, "/me", noContent, doc.Route(RouteConfig{Responses: map[int]any{204: nil}}))
+	kori.GET(authed, "/me", noContent, doc.Route(openapi.RouteConfig{Responses: map[int]any{204: nil}}))
 
 	ft := &fakeT{}
-	doc.Check(ft, mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/me", nil))
+	openapitest.Check(ft, doc, mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/me", nil))
 	if len(ft.errors) != 1 || !strings.Contains(ft.errors[0], "response 401: not documented") {
 		t.Errorf("got %q", ft.errors)
 	}
 }
 
 func TestCheck_TwoSpecs(t *testing.T) {
-	public, internal := NewSpec(Config{}), NewSpec(Config{})
+	public, internal := openapi.NewSpec(openapi.Config{}), openapi.NewSpec(openapi.Config{})
 	mux := http.NewServeMux()
 	kori.GET(mux, "/a", noContent,
-		public.Route(RouteConfig{Responses: map[int]any{204: nil}}),
-		internal.Route(RouteConfig{Responses: map[int]any{200: nil}}))
+		public.Route(openapi.RouteConfig{Responses: map[int]any{204: nil}}),
+		internal.Route(openapi.RouteConfig{Responses: map[int]any{200: nil}}))
 
 	for _, tc := range []struct {
-		doc  *Spec
+		doc  *openapi.Spec
 		want int
 	}{{public, 0}, {internal, 1}} {
 		ft := &fakeT{}
-		tc.doc.Check(ft, mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/a", nil))
+		openapitest.Check(ft, tc.doc, mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/a", nil))
 		if len(ft.errors) != tc.want {
 			t.Errorf("got %q, want %d reports", ft.errors, tc.want)
 		}
@@ -379,7 +382,7 @@ func TestCheck_RealServer(t *testing.T) {
 		File *multipart.FileHeader `form:"file"`
 	}
 
-	doc := NewSpec(Config{})
+	doc := openapi.NewSpec(openapi.Config{})
 	mux := http.NewServeMux()
 	kori.GET(mux, "/events", func(w http.ResponseWriter, r *http.Request) error {
 		sse, err := kori.NewSSEWriter(w)
@@ -387,9 +390,9 @@ func TestCheck_RealServer(t *testing.T) {
 			return err
 		}
 		return sse.SendData("hi")
-	}, doc.Route(RouteConfig{Responses: map[int]any{200: nil}}))
-	kori.POST(mux, "/files", bindThen(kori.BindMultipart, &upload{}, noContent), doc.Route(RouteConfig{
-		Body: Multipart(upload{}), Responses: map[int]any{204: nil},
+	}, doc.Route(openapi.RouteConfig{Responses: map[int]any{200: nil}}))
+	kori.POST(mux, "/files", bindThen(kori.BindMultipart, &upload{}, noContent), doc.Route(openapi.RouteConfig{
+		Body: openapi.Multipart(upload{}), Responses: map[int]any{204: nil},
 	}))
 	kori.GET(mux, "/gzip", func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set("Content-Type", "application/json")
@@ -397,10 +400,10 @@ func TestCheck_RealServer(t *testing.T) {
 		zw := gzip.NewWriter(w)
 		defer zw.Close()
 		return json.NewEncoder(zw).Encode(map[string]int{"id": 1})
-	}, doc.Route(RouteConfig{Responses: map[int]any{200: checkedTodo{}}}))
+	}, doc.Route(openapi.RouteConfig{Responses: map[int]any{200: checkedTodo{}}}))
 
 	ft := &fakeT{}
-	srv := httptest.NewServer(doc.Check(ft, mux))
+	srv := httptest.NewServer(openapitest.Check(ft, doc, mux))
 
 	res, err := http.Get(srv.URL + "/events")
 	if err != nil {
@@ -439,13 +442,13 @@ func TestCheck_RecursiveTypes(t *testing.T) {
 		Parent   *node   `json:"parent"`
 	}
 
-	doc := NewSpec(Config{})
+	doc := openapi.NewSpec(openapi.Config{})
 	mux := http.NewServeMux()
 	kori.POST(mux, "/nodes", bindThen(kori.BindJSON, &node{}, sendJSON(200, node{Children: []*node{{}}})),
-		doc.Route(RouteConfig{Body: node{}, Responses: map[int]any{200: node{}}}))
+		doc.Route(openapi.RouteConfig{Body: node{}, Responses: map[int]any{200: node{}}}))
 
 	ft := &fakeT{}
-	doc.Check(ft, mux).ServeHTTP(httptest.NewRecorder(),
+	openapitest.Check(ft, doc, mux).ServeHTTP(httptest.NewRecorder(),
 		httptest.NewRequest("POST", "/nodes", strings.NewReader(`{"name":"a"}`)))
 	if len(ft.errors) > 0 {
 		t.Errorf("unexpected report: %q", ft.errors)

@@ -109,6 +109,6 @@ type Schema struct {
 	ExclusiveMaximum *float64 `json:"exclusiveMaximum,omitempty"`
 	MultipleOf       *float64 `json:"multipleOf,omitempty"`
 
-	// alwaysSent lists the properties that encoding/json never omits, for Check.
+	// alwaysSent lists the properties that encoding/json never omits, for openapitest.
 	alwaysSent []string
 }

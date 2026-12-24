@@ -1,69 +1,21 @@
 package openapi
 
 import (
-	"bufio"
 	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
-	"mime"
-	"net"
 	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/douglasmai4/kori/internal/contract"
+	"github.com/douglasmai4/kori/openapi/internal/drift"
 )
 
-// TestingT is the part of *testing.T that Check uses.
-type TestingT interface {
-	Helper()
-	Cleanup(func())
-	Errorf(format string, args ...any)
-}
-
-// Check returns a handler that serves requests with h and fails t when a
-// documented route reads or answers something its RouteConfig does not declare.
-// Send it the requests your tests already make:
-//
-//	h := doc.Check(t, mux)
-//	h.ServeHTTP(rec, httptest.NewRequest("GET", "/todos", nil))
-//
-// For requests, it compares the types passed to the kori.Bind functions with
-// Params and Body. Values read directly from the request, as with r.PathValue,
-// are not seen. For responses, it compares the status and the JSON sent with
-// Responses, no matter how they were written.
-//
-// Only routes that receive a request are checked, and a list sent empty says
-// nothing about its items. Each problem is reported once.
-func (s *Spec) Check(t TestingT, h http.Handler) http.Handler {
-	t.Helper()
-	c := &checker{spec: s, t: t, seen: make(map[string]bool)}
-	t.Cleanup(c.stop)
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec := &contract.Recorder{}
-		res := &responseRecorder{ResponseWriter: w}
-		req := contract.Attach(r, rec)
-
-		// net/http removes the temporary files of the original request only.
-		defer func() {
-			if r.MultipartForm == nil {
-				r.MultipartForm = req.MultipartForm
-			}
-		}()
-
-		h.ServeHTTP(res, req)
-		c.check(rec, res, r.Method)
-	})
-}
-
-// routeDocs is what Route leaves on a route for Check.
+// routeDocs is what Route leaves on a route for openapitest. It implements drift.Route.
 type routeDocs struct {
 	spec         *Spec
 	method, path string
@@ -71,61 +23,18 @@ type routeDocs struct {
 	op           *Operation
 }
 
-type checker struct {
-	spec *Spec
+func (d *routeDocs) Spec() any    { return d.spec }
+func (d *routeDocs) Name() string { return d.method + " " + d.path }
 
-	mu      sync.Mutex
-	t       TestingT
-	seen    map[string]bool
-	stopped bool
+func (d *routeDocs) Drift(binds []contract.Bind, res *drift.Response) []string {
+	problems := append(d.checkParams(binds, res), d.checkBody(binds)...)
+	if !res.Hijacked {
+		problems = append(problems, d.checkResponse(res)...)
+	}
+	return problems
 }
 
-// stop drops later reports, since using t after its test ends panics.
-func (c *checker) stop() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.stopped = true
-}
-
-func (c *checker) check(rec *contract.Recorder, res *responseRecorder, method string) {
-	for _, d := range rec.Docs() {
-		route, ok := d.(*routeDocs)
-		if !ok || route.spec != c.spec {
-			continue
-		}
-
-		var problems []string
-		binds := rec.Binds()
-		problems = append(problems, c.checkParams(route, binds, res)...)
-		problems = append(problems, c.checkBody(route, binds)...)
-		if !res.hijacked {
-			problems = append(problems, c.checkResponse(route, res, method)...)
-		}
-		c.report(route, problems)
-	}
-}
-
-func (c *checker) report(route *routeDocs, problems []string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.stopped {
-		return
-	}
-
-	name := route.method + " " + route.path
-	var msg strings.Builder
-	for _, p := range problems {
-		if key := name + "\n" + p; !c.seen[key] {
-			c.seen[key] = true
-			msg.WriteString("\n  " + strings.ReplaceAll(p, "\n", "\n    "))
-		}
-	}
-	if msg.Len() > 0 {
-		c.t.Errorf("%s does not match its documentation:%s", name, msg.String())
-	}
-}
-
-func (c *checker) checkParams(route *routeDocs, binds []contract.Bind, res *responseRecorder) []string {
+func (d *routeDocs) checkParams(binds []contract.Bind, res *drift.Response) []string {
 	key := func(p Parameter) string {
 		if p.In == "header" {
 			return p.In + " " + http.CanonicalHeaderKey(p.Name)
@@ -134,7 +43,7 @@ func (c *checker) checkParams(route *routeDocs, binds []contract.Bind, res *resp
 	}
 
 	documented := make(map[string]Parameter)
-	for _, p := range route.op.Parameters {
+	for _, p := range d.op.Parameters {
 		documented[key(p)] = p
 	}
 
@@ -153,27 +62,27 @@ func (c *checker) checkParams(route *routeDocs, binds []contract.Bind, res *resp
 			read[key(p)] = true
 			bindsQuery = bindsQuery || p.In == "query"
 
-			d, ok := documented[key(p)]
+			want, ok := documented[key(p)]
 			if !ok {
 				lines = append(lines, key(p)+": read but not documented")
 				continue
 			}
-			if d.Required != p.Required {
-				lines = append(lines, key(p)+": "+requiredMismatch(d.Required))
+			if want.Required != p.Required {
+				lines = append(lines, key(p)+": "+requiredMismatch(want.Required))
 			}
-			diff := &schemaDiff{documented: c.spec.reg, read: reg}
-			diff.compare(key(p), d.Schema, p.Schema)
+			diff := &schemaDiff{documented: d.spec.reg, read: reg}
+			diff.compare(key(p), want.Schema, p.Schema)
 			lines = append(lines, diff.lines...)
 		}
 
 		if len(lines) > 0 {
 			problems = append(problems, section(fmt.Sprintf("params: %s, handler binds %s",
-				documentedAs(route.cfg.Params), bind.Type), lines))
+				documentedAs(d.cfg.Params), bind.Type), lines))
 		}
 	}
 
 	// A handler that failed may have stopped before its last Bind.
-	if bindsQuery && res.code() < 300 {
+	if bindsQuery && res.Succeeded() {
 		var unread []string
 		for _, k := range slices.Sorted(maps.Keys(documented)) {
 			if documented[k].In == "query" && !read[k] {
@@ -181,14 +90,14 @@ func (c *checker) checkParams(route *routeDocs, binds []contract.Bind, res *resp
 			}
 		}
 		if len(unread) > 0 {
-			problems = append(problems, section("params: "+documentedAs(route.cfg.Params), unread))
+			problems = append(problems, section("params: "+documentedAs(d.cfg.Params), unread))
 		}
 	}
 
 	return problems
 }
 
-func (c *checker) checkBody(route *routeDocs, binds []contract.Bind) []string {
+func (d *routeDocs) checkBody(binds []contract.Bind) []string {
 	mediaTypes := map[contract.Source]string{
 		contract.JSON:      "application/json",
 		contract.Form:      formMediaType,
@@ -202,19 +111,19 @@ func (c *checker) checkBody(route *routeDocs, binds []contract.Bind) []string {
 			continue
 		}
 
-		if route.op.RequestBody == nil {
+		if d.op.RequestBody == nil {
 			p := fmt.Sprintf("request body: not documented, handler binds %s as %s", bind.Type, mediaType)
-			if !bodyAllowed(route.method) {
-				p += " (bodies of " + route.method + " routes are left out of the spec)"
+			if !bodyAllowed(d.method) {
+				p += " (bodies of " + d.method + " routes are left out of the spec)"
 			}
 			problems = append(problems, p)
 			continue
 		}
 
-		documented, ok := route.op.RequestBody.Content[mediaType]
+		documented, ok := d.op.RequestBody.Content[mediaType]
 		if !ok {
 			problems = append(problems, fmt.Sprintf("request body: documented as %s, handler binds %s",
-				strings.Join(slices.Collect(maps.Keys(route.op.RequestBody.Content)), ", "), mediaType))
+				strings.Join(slices.Collect(maps.Keys(d.op.RequestBody.Content)), ", "), mediaType))
 			continue
 		}
 
@@ -224,38 +133,38 @@ func (c *checker) checkBody(route *routeDocs, binds []contract.Bind) []string {
 			schemaFor = reg.formSchema
 		}
 
-		diff := &schemaDiff{documented: c.spec.reg, read: reg}
+		diff := &schemaDiff{documented: d.spec.reg, read: reg}
 		diff.compare("", documented.Schema, schemaFor(bind.Type))
 		if len(diff.lines) > 0 {
 			problems = append(problems, section(fmt.Sprintf("request body: %s, handler binds %s",
-				documentedAs(route.cfg.Body), bind.Type), diff.lines))
+				documentedAs(d.cfg.Body), bind.Type), diff.lines))
 		}
 	}
 	return problems
 }
 
-func (c *checker) checkResponse(route *routeDocs, res *responseRecorder, method string) []string {
-	if _, ok := route.op.Responses["default"]; ok {
+func (d *routeDocs) checkResponse(res *drift.Response) []string {
+	if _, ok := d.op.Responses["default"]; ok {
 		return nil
 	}
 
-	status := strconv.Itoa(res.code())
+	status := strconv.Itoa(res.Status)
 	name := "response " + status
 
-	documented, ok := route.op.Responses[status]
+	documented, ok := d.op.Responses[status]
 	if !ok {
 		return []string{fmt.Sprintf("%s: not documented, only %s", name,
-			strings.Join(slices.Sorted(maps.Keys(route.op.Responses)), ", "))}
+			strings.Join(slices.Sorted(maps.Keys(d.op.Responses)), ", "))}
 	}
-	if method == http.MethodHead {
+	if res.Method == http.MethodHead {
 		return nil
 	}
 
 	content, hasBody := documented.Content["application/json"]
 	if !hasBody {
-		if res.isJSON() && res.body.Len() > 0 {
+		if res.IsJSON() && res.HasBody {
 			p := name + ": documented without a body, handler sends JSON"
-			if res.code() >= 400 {
+			if res.Status >= 400 {
 				p += " (SetErrorEnvelope documents the body of errors declared as nil)"
 			}
 			return []string{p}
@@ -263,34 +172,33 @@ func (c *checker) checkResponse(route *routeDocs, res *responseRecorder, method 
 		return nil
 	}
 
-	as := documentedAs(route.cfg.Responses[res.code()])
-	if route.cfg.Responses[res.code()] == nil {
+	as := documentedAs(d.cfg.Responses[res.Status])
+	if d.cfg.Responses[res.Status] == nil {
 		as = "documented as the error envelope"
 	}
 	switch {
-	case !res.written:
+	case !res.HasBody:
 		return []string{name + ": " + as + ", handler sends no body"}
-	case !res.isJSON():
-		contentType := res.contentType
+	case !res.IsJSON():
+		contentType := res.ContentType
 		if contentType == "" {
 			contentType = "a body without a Content-Type"
 		}
 		return []string{name + ": " + as + " in application/json, handler sends " + contentType}
 	}
 
-	body, ok := res.decoded()
-	if !ok {
+	if res.Body == nil {
 		return nil
 	}
 
 	var v any
-	dec := json.NewDecoder(bytes.NewReader(body))
+	dec := json.NewDecoder(bytes.NewReader(res.Body))
 	dec.UseNumber()
 	if err := dec.Decode(&v); err != nil || dec.More() {
 		return []string{name + ": body is not a valid JSON document"}
 	}
 
-	check := &valueCheck{reg: c.spec.reg}
+	check := &valueCheck{reg: d.spec.reg}
 	check.value("", v, content.Schema)
 	if len(check.lines) == 0 {
 		return nil
@@ -529,80 +437,4 @@ func jsonType(v any) string {
 		return "array"
 	}
 	return "object"
-}
-
-// responseRecorder passes a response through, keeping what Check needs.
-type responseRecorder struct {
-	http.ResponseWriter
-	status      int
-	contentType string
-	encoding    string
-	written     bool
-	hijacked    bool
-	body        bytes.Buffer
-}
-
-func (w *responseRecorder) WriteHeader(status int) {
-	// 1xx responses, except for 101, come before the actual one.
-	final := status >= 200 || status == http.StatusSwitchingProtocols
-	if w.status == 0 && final {
-		w.status = status
-		w.contentType = w.Header().Get("Content-Type")
-		w.encoding = w.Header().Get("Content-Encoding")
-	}
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *responseRecorder) Write(b []byte) (int, error) {
-	if w.status == 0 {
-		w.WriteHeader(http.StatusOK)
-	}
-	w.written = w.written || len(b) > 0
-	if w.isJSON() {
-		w.body.Write(b)
-	}
-	return w.ResponseWriter.Write(b)
-}
-
-func (w *responseRecorder) Flush() {
-	if w.status == 0 {
-		w.WriteHeader(http.StatusOK)
-	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
-}
-
-func (w *responseRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
-	w.hijacked = w.hijacked || err == nil
-	return conn, rw, err
-}
-
-func (w *responseRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
-func (w *responseRecorder) code() int {
-	if w.status == 0 {
-		return http.StatusOK
-	}
-	return w.status
-}
-
-func (w *responseRecorder) isJSON() bool {
-	mediaType, _, _ := mime.ParseMediaType(w.contentType)
-	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
-}
-
-// decoded returns the body without gzip, or false for encodings it can't read.
-func (w *responseRecorder) decoded() ([]byte, bool) {
-	switch w.encoding {
-	case "", "identity":
-		return w.body.Bytes(), true
-	case "gzip":
-		zr, err := gzip.NewReader(&w.body)
-		if err != nil {
-			return nil, false
-		}
-		data, err := io.ReadAll(zr)
-		return data, err == nil
-	}
-	return nil, false
 }

@@ -4,13 +4,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/douglasmai4/kori/openapi/openapitest"
 )
 
 func TestAPI(t *testing.T) {
 	store := NewStore()
 	store.Create("Buy milk", Low)
 	mux, doc := newAPI(store)
-	api := doc.Check(t, mux)
+	api := openapitest.Check(t, doc, mux)
 
 	for _, tc := range []struct {
 		method, path, body string
