@@ -179,8 +179,14 @@ kori.GET(api, "/projects", listProjects,
 
 ```go
 kopenapi.Require("bearer")                // bearer with no scopes
-kopenapi.Require("bearer", "apiKey")      // ANY of the listed schemes (OR)
+kopenapi.Require("bearer", "apiKey")      // ALL of the listed schemes (AND)
 kopenapi.RequireScopes("oauth", "read")   // OAuth2 with required scopes
+```
+
+To accept any of several schemes, pass one requirement for each:
+
+```go
+spec.SetGlobalSecurity(kopenapi.Require("bearer"), kopenapi.Require("apiKey")) // bearer OR apiKey
 ```
 
 ### Group defaults
