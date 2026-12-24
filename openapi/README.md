@@ -267,6 +267,48 @@ curl http://localhost:8080/openapi.json  # see securitySchemes + security in eac
 
 ---
 
+## Checking the documentation in tests
+
+`RouteConfig` repeats what the handler already does, so the two can drift apart. `Check` makes your tests fail when they do. Wrap the router with it and send the same requests as before:
+
+```go
+func TestCreateTodo(t *testing.T) {
+    mux, doc := newAPI()
+    api := doc.Check(t, mux)
+
+    req := httptest.NewRequest("POST", "/todos", strings.NewReader(`{"title":"Buy milk"}`))
+    rec := httptest.NewRecorder()
+    api.ServeHTTP(rec, req)
+}
+```
+
+```
+POST /todos does not match its documentation:
+  request body: documented as api.CreateTodo, handler binds api.NewTodo
+    priority: read but not documented
+  response 409: not documented, only 201, 422
+```
+
+It also works with a server: `httptest.NewServer(doc.Check(t, mux))`.
+
+| | Compared with `RouteConfig` |
+|---|---|
+| `Params` | Names, types, and limits of the structs passed to `kori.Bind`, `BindPath`, `BindQuery`, and `BindHeader` |
+| `Body` | Fields, types, and limits of the struct passed to `kori.BindJSON`, `BindForm`, or `BindMultipart` |
+| `Responses` | The status, and the fields and types of the JSON sent, including errors and envelopes |
+
+Types may have different names, as long as they describe the same thing. Responses are compared as sent, so `kori.RawJSON` and direct writes to `w` count too.
+
+What it can't see:
+
+- Routes that receive no request in your tests, and routes without `doc.Route`.
+- Values read directly from the request, such as `r.PathValue` or `r.URL.Query()`. If a handler binds only part of its query and reads the rest directly, the rest is reported as not read.
+- Items of a list that was empty in the response.
+
+A nil slice is sent as `null`, which does not match a documented array, so it is reported.
+
+---
+
 ## Schema generation
 
 Structs passed to `Body` and `Responses` are automatically converted to OpenAPI schemas and registered under `#/components/schemas/`.

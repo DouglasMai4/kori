@@ -6,6 +6,11 @@ import (
 	"reflect"
 )
 
+const (
+	formMediaType      = "application/x-www-form-urlencoded"
+	multipartMediaType = "multipart/form-data"
+)
+
 type encodedBody struct {
 	v         any
 	mediaType string
@@ -16,7 +21,7 @@ type encodedBody struct {
 //
 //	Body: openapi.Form(ContactForm{})
 func Form(body any) any {
-	return encodedBody{body, "application/x-www-form-urlencoded"}
+	return encodedBody{body, formMediaType}
 }
 
 // Multipart marks a request body read with kori.BindMultipart. It is documented
@@ -25,7 +30,7 @@ func Form(body any) any {
 //
 //	Body: openapi.Multipart(UploadForm{})
 func Multipart(body any) any {
-	return encodedBody{body, "multipart/form-data"}
+	return encodedBody{body, multipartMediaType}
 }
 
 func (s *Spec) requestBody(body any) *RequestBody {

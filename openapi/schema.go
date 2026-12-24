@@ -244,6 +244,9 @@ func (r *registry) buildStructFieldsWith(t reflect.Type, subst map[reflect.Type]
 				embedded := r.buildStructFieldsWith(ft, subst)
 				maps.Copy(s.Properties, embedded.Properties)
 				s.Required = append(s.Required, embedded.Required...)
+				if field.Type.Kind() != reflect.Pointer {
+					s.alwaysSent = append(s.alwaysSent, embedded.alwaysSent...)
+				}
 			}
 			continue
 		}
@@ -258,6 +261,9 @@ func (r *registry) buildStructFieldsWith(t reflect.Type, subst map[reflect.Type]
 		applyFieldTags(propSchema, field)
 
 		s.Properties[jsonName] = propSchema
+		if !omitsEmpty(field) {
+			s.alwaysSent = append(s.alwaysSent, jsonName)
+		}
 
 		if isRequired(field) {
 			s.Required = append(s.Required, jsonName)
@@ -413,6 +419,13 @@ func jsonFieldName(f reflect.StructField) string {
 		return f.Name
 	}
 	return name
+}
+
+func omitsEmpty(f reflect.StructField) bool {
+	_, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+	return slices.ContainsFunc(strings.Split(options, ","), func(option string) bool {
+		return option == "omitempty" || option == "omitzero"
+	})
 }
 
 func isRequired(f reflect.StructField) bool {

@@ -515,6 +515,8 @@ func LogRoute(log *slog.Logger) kori.Option {
 kori.GET(mux, "/users", listUsers, LogRoute(log))
 ```
 
+[`kori/openapi`](./openapi/README.md) uses it to document routes, and can [fail your tests](./openapi/README.md#checking-the-documentation-in-tests) when a handler and its documentation disagree.
+
 ---
 
 ## Coexistence with plain net/http

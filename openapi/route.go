@@ -3,10 +3,12 @@ package openapi
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/douglasmai4/kori"
+	"github.com/douglasmai4/kori/internal/contract"
 )
 
 // RouteConfig configures the OpenAPI operation for a route.
@@ -36,8 +38,12 @@ type RouteConfig struct {
 func (s *Spec) Route(cfg RouteConfig) kori.Option {
 	return func(ri *kori.RouteInfo) {
 		path, constraints := specPath(ri.Pattern)
-		op := s.buildOperation(ri.Method, path, s.withDefaults(ri, cfg))
+		cfg := s.withDefaults(ri, cfg)
+		op := s.buildOperation(ri.Method, path, cfg)
 		applyConstraints(op.Parameters, constraints)
+
+		docs, _ := ri.Value(contract.DocsKey{}).([]any)
+		ri.Set(contract.DocsKey{}, append(slices.Clip(docs), &routeDocs{s, ri.Method, path, cfg, op}))
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
