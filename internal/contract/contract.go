@@ -1,6 +1,6 @@
 // Package contract reports what a handler binds to the test that checks it
 // against its documentation. The kori module records and the openapi module
-// reads. Outside those tests, each call costs one atomic load.
+// reads. The recorder travels in the request context, as in net/http/httptrace.
 //
 // The openapi module is versioned separately: keep this API backward compatible.
 package contract
@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"slices"
 	"sync"
-	"sync/atomic"
 )
 
 // Source is the part of a request that a Bind function reads.
@@ -56,18 +55,12 @@ func (rec *Recorder) Binds() []Bind {
 
 type recorderKey struct{}
 
-var active atomic.Bool
-
 // Attach returns a copy of r whose handling is recorded in rec.
 func Attach(r *http.Request, rec *Recorder) *http.Request {
-	active.Store(true)
 	return r.WithContext(context.WithValue(r.Context(), recorderKey{}, rec))
 }
 
 func recorderOf(r *http.Request) *Recorder {
-	if !active.Load() {
-		return nil
-	}
 	rec, _ := r.Context().Value(recorderKey{}).(*Recorder)
 	return rec
 }
