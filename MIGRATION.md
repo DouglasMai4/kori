@@ -43,6 +43,7 @@ The two routers also behave differently:
 ## Binding and OpenAPI fixes
 
 - **Numbers that overflow their field** now return 400. Before, `?n=300` in an `int8` reached the handler as 44.
+- **`BindMultipart`** fills file fields of embedded structs, which it used to ignore.
 - **`int`** is documented as `int64`, and maps document the type of their values. Regenerate clients built from the spec.
 - **Types with the same name in different packages** get separate schemas, such as `User` and `admin_User`. Before, the first one was used for both.
 - **`NoSecurity` routes** are now documented as public when there is global security.

@@ -212,14 +212,24 @@ func decodeFields(rv reflect.Value, src source) error {
 }
 
 func decodeEmbedded(fv reflect.Value, src source) error {
+	if fv, ok := embeddedStruct(fv); ok {
+		return decodeFields(fv, src)
+	}
+
+	return nil
+}
+
+// embeddedStruct returns the struct whose fields fv promotes, allocating it if
+// fv is a nil pointer.
+func embeddedStruct(fv reflect.Value) (reflect.Value, bool) {
 	if fv.Kind() == reflect.Pointer {
 		if fv.Type().Elem().Kind() != reflect.Struct {
-			return nil
+			return fv, false
 		}
 
 		if fv.IsNil() {
 			if !fv.CanSet() {
-				return nil
+				return fv, false
 			}
 			fv.Set(reflect.New(fv.Type().Elem()))
 		}
@@ -227,11 +237,7 @@ func decodeEmbedded(fv reflect.Value, src source) error {
 		fv = fv.Elem()
 	}
 
-	if fv.Kind() != reflect.Struct || isTextUnmarshaler(fv.Type()) {
-		return nil
-	}
-
-	return decodeFields(fv, src)
+	return fv, fv.Kind() == reflect.Struct && !isTextUnmarshaler(fv.Type())
 }
 
 func decodeField(fv reflect.Value, key string, src source) error {

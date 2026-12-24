@@ -244,3 +244,39 @@ func TestIsFileType(t *testing.T) {
 	}
 	_ = notFile{}
 }
+
+type embeddedCover struct {
+	Cover *multipart.FileHeader `form:"cover" validate:"required"`
+}
+
+type EmbeddedPhotos struct {
+	Photos []*multipart.FileHeader `form:"photos"`
+}
+
+func TestBindMultipart_EmbeddedFiles(t *testing.T) {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for _, name := range []string{"cover", "photos", "photos"} {
+		if _, err := mw.CreateFormFile(name, name+".png"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mw.Close()
+
+	r := httptest.NewRequest(http.MethodPost, "/", &body)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+
+	var dst struct {
+		embeddedCover
+		*EmbeddedPhotos
+	}
+	if err := BindMultipart(r, &dst); err != nil {
+		t.Fatal(err)
+	}
+	if dst.Cover == nil || dst.Cover.Filename != "cover.png" {
+		t.Errorf("Cover = %+v, want cover.png", dst.Cover)
+	}
+	if len(dst.Photos) != 2 {
+		t.Errorf("Photos = %d files, want 2", len(dst.Photos))
+	}
+}
