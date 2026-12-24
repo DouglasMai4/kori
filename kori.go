@@ -6,7 +6,7 @@ import (
 )
 
 // Handler is an HTTP handler that returns an error.
-// Errors are caught and handled by the configured ErrorHandler.
+// Errors are passed to HandleError.
 type Handler func(w http.ResponseWriter, r *http.Request) error
 
 // Middleware is a standard HTTP middleware.
@@ -86,6 +86,7 @@ func handle(r Router, method, path string, h http.Handler, opts []Option) {
 	for _, m := range slices.Backward(ri.middlewares) {
 		h = m(h)
 	}
+	h = ri.settings.wrap(h)
 
 	if method != "" {
 		path = method + " " + path
@@ -97,7 +98,7 @@ func handle(r Router, method, path string, h http.Handler, opts []Option) {
 func wrap(h Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := h(w, r); err != nil {
-			getErrorHandler()(w, r, err)
+			HandleError(w, r, err)
 		}
 	}
 }

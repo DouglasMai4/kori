@@ -21,8 +21,8 @@ func init() {
 	maxBodyBytes.Store(4 << 20)
 }
 
-// SetMaxBodyBytes sets the maximum size of a JSON request body.
-// Default is 4 MB.
+// SetMaxBodyBytes sets the default maximum size of a JSON request body, 4 MB
+// if not called. MaxBodyBytes overrides it for a router, group or route.
 func SetMaxBodyBytes(n int64) {
 	maxBodyBytes.Store(n)
 }
@@ -64,7 +64,8 @@ func BindHeader(r *http.Request, dst any) error {
 }
 
 // BindJSON decodes the request body as JSON into dst and validates it.
-// Body is limited to 4 MB by default; configure it with SetMaxBodyBytes.
+// Body is limited to 4 MB by default; configure it with
+// MaxBodyBytes or SetMaxBodyBytes.
 // Returns a 413 HTTPError if the body exceeds the limit and a 422 HTTPError
 // on validation failure.
 func BindJSON(r *http.Request, dst any) error {
@@ -77,16 +78,15 @@ func BindJSON(r *http.Request, dst any) error {
 	}
 
 	limit := maxBodyBytes.Load()
+	if n := settingsOf(r).maxBodyBytes; n != nil {
+		limit = *n
+	}
 
-	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	data, err := io.ReadAll(limitBody(r, limit))
 	defer r.Body.Close()
 
 	if err != nil {
-		return BadRequest("cannot read request body", err.Error())
-	}
-
-	if int64(len(data)) > limit {
-		return NewError(http.StatusRequestEntityTooLarge, "request body too large")
+		return bodyError("cannot read request body", err)
 	}
 
 	if len(data) == 0 {
