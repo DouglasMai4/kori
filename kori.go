@@ -3,6 +3,8 @@ package kori
 import (
 	"net/http"
 	"slices"
+
+	"github.com/douglasmai4/kori/internal/contract"
 )
 
 // Handler is an HTTP handler that returns an error.
@@ -87,6 +89,9 @@ func handle(r Router, method, path string, h http.Handler, opts []Option) {
 		h = m(h)
 	}
 	h = ri.settings.wrap(h)
+	if docs, ok := ri.Value(contract.DocsKey{}).([]any); ok {
+		h = contract.WithDocs(docs, h)
+	}
 
 	if method != "" {
 		path = method + " " + path

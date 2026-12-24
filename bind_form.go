@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"reflect"
 	"sync/atomic"
+
+	"github.com/douglasmai4/kori/internal/contract"
 )
 
 var multipartMaxMemory atomic.Int64
@@ -23,6 +25,7 @@ func SetMaxMultipartMemory(n int64) {
 // BindForm decodes form values from r.PostForm into dst and validates it.
 // dst must be a pointer to a struct with `form` tags.
 func BindForm(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Form)
 	limitFormBody(r)
 	if err := r.ParseForm(); err != nil {
 		return bodyError("cannot parse form body", err)
@@ -37,6 +40,7 @@ func BindForm(r *http.Request, dst any) error {
 // dst must be a pointer to a struct with `form` tags.
 // File fields must be of type *multipart.FileHeader or []*multipart.FileHeader.
 func BindMultipart(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Multipart)
 	memory := multipartMaxMemory.Load()
 	if n := settingsOf(r).maxMultipartMemory; n != nil {
 		memory = *n

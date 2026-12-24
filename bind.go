@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+
+	"github.com/douglasmai4/kori/internal/contract"
 )
 
 // ErrInvalidBindTarget is returned when the Bind destination is not a non-nil pointer to a struct.
@@ -33,6 +35,7 @@ func SetMaxBodyBytes(n int64) {
 //	var params ListUsersParams
 //	kori.BindQuery(r, &params)
 func BindQuery(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Query)
 	if err := decodeQuery(r, dst); err != nil {
 		return err
 	}
@@ -46,6 +49,7 @@ func BindQuery(r *http.Request, dst any) error {
 //	var params UserParams
 //	kori.BindPath(r, &params)
 func BindPath(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Path)
 	if err := decodePath(r, dst); err != nil {
 		return err
 	}
@@ -56,6 +60,7 @@ func BindPath(r *http.Request, dst any) error {
 // BindHeader decodes HTTP headers into dst and validates it.
 // dst must be a pointer to a struct with `header` tags.
 func BindHeader(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Header)
 	if err := decodeHeader(r, dst); err != nil {
 		return err
 	}
@@ -69,6 +74,7 @@ func BindHeader(r *http.Request, dst any) error {
 // Returns a 413 HTTPError if the body exceeds the limit and a 422 HTTPError
 // on validation failure.
 func BindJSON(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.JSON)
 	if _, err := bindTarget(dst); err != nil {
 		return err
 	}
@@ -103,6 +109,7 @@ func BindJSON(r *http.Request, dst any) error {
 // Bind decodes path, query, and header params into dst and validates it.
 // Convenience wrapper around BindPath + BindQuery + BindHeader.
 func Bind(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Path, contract.Query, contract.Header)
 	if err := decodePath(r, dst); err != nil {
 		return err
 	}
