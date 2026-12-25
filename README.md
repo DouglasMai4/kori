@@ -23,7 +23,7 @@ Kori adds four things to the standard library:
 go get github.com/douglasmai4/kori
 ```
 
-Go 1.26+.
+Go 1.26+. Kori v1 keeps its API stable: see [what can change between versions](https://kori.douglasmaia.dev.br/introduction/compatibility/), including for `kori/openapi`, which is still v0.
 
 Coming from v0.7 or earlier? See the [migration guide](./MIGRATION.md).
 
