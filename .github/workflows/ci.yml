@@ -10,12 +10,14 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.module.name }}, Go ${{ matrix.go }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
+        # Minimum is the version in go.mod, stable is the newest release.
+        go: [minimum, stable]
+        module:
           - name: kori
             dir: .
           - name: chi
@@ -31,15 +33,17 @@ jobs:
             workspace: true
     defaults:
       run:
-        working-directory: ${{ matrix.dir }}
+        working-directory: ${{ matrix.module.dir }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: ${{ matrix.dir }}/go.mod
+          # Empty falls back to go-version-file.
+          go-version: ${{ matrix.go == 'stable' && 'stable' || '' }}
+          go-version-file: ${{ matrix.module.dir }}/go.mod
           cache-dependency-path: "**/go.sum"
       - name: Use local kori
-        if: matrix.workspace
+        if: matrix.module.workspace
         working-directory: .
         run: go work init . ./openapi
       # ./... includes the examples.
