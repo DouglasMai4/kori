@@ -59,6 +59,56 @@ func TestSchemaFor_NullablePointer(t *testing.T) {
 	}
 }
 
+func TestSchemaFor_NullableStructPointer(t *testing.T) {
+	type customer struct {
+		Address *Address            `json:"address" doc:"Home address"`
+		Omitted *Address            `json:"omitted,omitempty"`
+		Value   Address             `json:"value"`
+		List    []*Address          `json:"list"`
+		Map     map[string]*Address `json:"map"`
+		Plan    *string             `json:"plan" validate:"omitempty,oneof=free pro"`
+		Role    string              `json:"role" validate:"oneof=member admin"`
+		Next    *customer           `json:"next"`
+	}
+	const ref = `{"$ref":"#/components/schemas/Address"}`
+
+	r := newRegistry()
+	if s := r.schemaFor(reflect.TypeFor[customer]()); s.Ref == "" {
+		t.Fatalf("schema = %+v, want a reference", s)
+	}
+	for name, want := range map[string]string{
+		"address": `{"anyOf":[` + ref + `,{"type":"null"}],"description":"Home address"}`,
+		"omitted": `{"anyOf":[` + ref + `,{"type":"null"}]}`,
+		"value":   ref,
+		"list":    `{"type":"array","items":` + ref + `}`,
+		"map":     `{"type":"object","additionalProperties":` + ref + `}`,
+		"plan":    `{"type":["string","null"],"enum":["free","pro",null]}`,
+		"role":    `{"type":"string","enum":["member","admin"]}`,
+		"next":    `{"anyOf":[{"$ref":"#/components/schemas/customer"},{"type":"null"}]}`,
+	} {
+		got, err := json.Marshal(r.schemas["customer"].Properties[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s = %s, want %s", name, got, want)
+		}
+	}
+}
+
+func TestNullable_TopLevelBodies(t *testing.T) {
+	s := NewSpec(Config{})
+	op := s.buildOperation("POST", "/", RouteConfig{Body: &todo{}, Responses: map[int]any{200: &todo{}}})
+	for name, schema := range map[string]*Schema{
+		"body":     op.RequestBody.Content["application/json"].Schema,
+		"response": op.Responses["200"].Content["application/json"].Schema,
+	} {
+		if schema.Ref != "#/components/schemas/todo" {
+			t.Errorf("%s = %+v, want a plain reference", name, schema)
+		}
+	}
+}
+
 func TestSchemaFor_Slice(t *testing.T) {
 	s := schemaForType([]int{})
 	if s.Type != "array" {

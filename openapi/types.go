@@ -77,7 +77,8 @@ type components struct {
 // Schema represents an OpenAPI schema object.
 // Generated automatically from Go types via the Spec builder.
 type Schema struct {
-	Ref string `json:"$ref,omitempty"`
+	Ref   string    `json:"$ref,omitempty"`
+	AnyOf []*Schema `json:"anyOf,omitempty"` // a reference or null, for pointers to structs
 
 	Type        any    `json:"type,omitempty"`   // string or []string (OpenAPI 3.1 nullable)
 	Format      string `json:"format,omitempty"` // "int32","int64","float","double","email","uuid","uri","date-time"

@@ -72,7 +72,7 @@ func (r *registry) schemaFor(t reflect.Type) *Schema {
 			s = &Schema{Type: "boolean"}
 
 		case reflect.Slice, reflect.Array:
-			items := r.schemaFor(t.Elem())
+			items := r.elemSchema(t.Elem())
 			s = &Schema{Type: "array", Items: items}
 
 		case reflect.Map:
@@ -89,13 +89,40 @@ func (r *registry) schemaFor(t reflect.Type) *Schema {
 		}
 	} // end if s == nil
 
-	if nullable && s != nil && s.Ref == "" {
+	if nullable {
+		if s.Ref != "" {
+			return &Schema{AnyOf: []*Schema{s, {Type: "null"}}}
+		}
 		if typStr, ok := s.Type.(string); ok && typStr != "" {
 			s.Type = []string{typStr, "null"}
 		}
 	}
 
 	return s
+}
+
+// elemSchema returns the schema of the items of a list or map. Pointers to
+// structs are common there to avoid copies, not to hold nil, so []*T is
+// documented like []T.
+func (r *registry) elemSchema(t reflect.Type) *Schema {
+	s, _ := splitNullable(r.schemaFor(t))
+	return s
+}
+
+// splitNullable returns the reference inside a nullable one, or s itself.
+func splitNullable(s *Schema) (_ *Schema, nullable bool) {
+	if s != nil && len(s.AnyOf) > 0 {
+		return s.AnyOf[0], true
+	}
+	return s, false
+}
+
+// allowNullInEnum adds null to the enum of a nullable schema, which would
+// otherwise reject it.
+func allowNullInEnum(s *Schema) {
+	if types, ok := s.Type.([]string); ok && len(s.Enum) > 0 && slices.Contains(types, "null") {
+		s.Enum = append(s.Enum, nil)
+	}
 }
 
 func (r *registry) mapSchema(t reflect.Type) *Schema {
@@ -114,7 +141,7 @@ func (r *registry) mapSchema(t reflect.Type) *Schema {
 		return s
 	}
 
-	s.AdditionalProperties = r.schemaFor(t.Elem())
+	s.AdditionalProperties = r.elemSchema(t.Elem())
 
 	r.mu.Lock()
 	delete(r.inProgress, t)
@@ -259,6 +286,7 @@ func (r *registry) buildStructFieldsWith(t reflect.Type, subst map[reflect.Type]
 		propSchema := r.schemaFor(substitute(field.Type, subst))
 
 		applyFieldTags(propSchema, field)
+		allowNullInEnum(propSchema)
 
 		s.Properties[jsonName] = propSchema
 		if !omitsEmpty(field) {

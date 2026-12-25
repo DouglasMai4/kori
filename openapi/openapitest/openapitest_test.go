@@ -437,6 +437,59 @@ func TestCheck_RealServer(t *testing.T) {
 	}
 }
 
+func TestCheck_NullStructPointers(t *testing.T) {
+	type owner struct {
+		Name string `json:"name"`
+	}
+	type documented struct {
+		Owner  *owner   `json:"owner"`
+		Author owner    `json:"author"`
+		Team   []*owner `json:"team"`
+	}
+	type nullAuthor struct {
+		Owner  *owner   `json:"owner"`
+		Author *owner   `json:"author"`
+		Team   []*owner `json:"team"`
+	}
+
+	for _, tc := range []struct {
+		name    string
+		handler kori.Handler
+		want    []string
+	}{
+		{"nil pointer", sendJSON(200, documented{Team: []*owner{}}), nil},
+		{"pointer with a value", sendJSON(200, documented{Owner: &owner{}, Team: []*owner{{}}}), nil},
+		{"null in a non-pointer field", sendJSON(200, nullAuthor{Team: []*owner{}}), []string{"author: documented as object, sent as null"}},
+		{"null in a list", sendJSON(200, documented{Team: []*owner{nil}}), []string{"team[]: documented as object, sent as null"}},
+		{"null body", sendJSON(200, (*documented)(nil)), []string{"documented as object, sent as null"}},
+		{"same nullability when bound", bindThen(kori.BindJSON, &documented{}, sendJSON(200, documented{Team: []*owner{}})), nil},
+		{"other nullability when bound", bindThen(kori.BindJSON, &nullAuthor{}, sendJSON(200, documented{Team: []*owner{}})),
+			[]string{"author: documented as object, read as object or null"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := openapi.NewSpec(openapi.Config{})
+			mux := http.NewServeMux()
+			kori.POST(mux, "/", tc.handler, doc.Route(openapi.RouteConfig{
+				Body: documented{}, Responses: map[int]any{200: documented{}},
+			}))
+
+			ft := &fakeT{}
+			openapitest.Check(ft, doc, mux).ServeHTTP(httptest.NewRecorder(),
+				httptest.NewRequest("POST", "/", strings.NewReader(`{}`)))
+
+			report := strings.Join(ft.errors, "\n")
+			if tc.want == nil && report != "" {
+				t.Errorf("unexpected report: %s", report)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(report, want) {
+					t.Errorf("report = %q, want %q", report, want)
+				}
+			}
+		})
+	}
+}
+
 func TestCheck_RecursiveTypes(t *testing.T) {
 	type node struct {
 		Name     string  `json:"name"`

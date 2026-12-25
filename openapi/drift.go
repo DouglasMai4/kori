@@ -264,6 +264,9 @@ func (d *schemaDiff) add(path, msg string) {
 }
 
 func (d *schemaDiff) compare(path string, documented, read *Schema) {
+	documented, documentedNull := splitNullable(documented)
+	read, readNull := splitNullable(read)
+
 	if documented != nil && read != nil && documented.Ref != "" && read.Ref != "" {
 		refs := [2]string{documented.Ref, read.Ref}
 		if d.visited[refs] {
@@ -276,6 +279,9 @@ func (d *schemaDiff) compare(path string, documented, read *Schema) {
 	}
 
 	documented, read = d.documented.resolve(documented), d.read.resolve(read)
+	if documentedNull != readNull {
+		d.add(path, "documented as "+describeRef(documented, documentedNull)+", read as "+describeRef(read, readNull))
+	}
 
 	if want, got := describe(documented), describe(read); want != got {
 		d.add(path, "documented as "+want+", read as "+got)
@@ -317,6 +323,13 @@ func (d *schemaDiff) compare(path string, documented, read *Schema) {
 	}
 }
 
+func describeRef(s *Schema, nullable bool) string {
+	if nullable {
+		return describe(s) + " or null"
+	}
+	return describe(s)
+}
+
 // describe renders the type and limits of a schema, leaving out nested schemas
 // and what does not change the accepted values. Pattern comes from the route.
 func describe(s *Schema) string {
@@ -351,8 +364,8 @@ func (c *valueCheck) add(path, msg string) {
 }
 
 func (c *valueCheck) value(path string, v any, s *Schema) {
-	// A reference has no room for null, so the spec can't tell *T from T.
-	if v == nil && s != nil && s.Ref != "" {
+	s, nullable := splitNullable(s)
+	if v == nil && nullable {
 		return
 	}
 

@@ -125,6 +125,20 @@ func TestEnvelope_MapPayload(t *testing.T) {
 	}
 }
 
+func TestEnvelope_NullablePayload(t *testing.T) {
+	type maybe[T any] struct {
+		Data *T `json:"data"`
+	}
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(maybe[Data]{})
+	s.buildOperation("GET", "/", RouteConfig{Responses: map[int]any{200: &todo{}}})
+
+	data := s.reg.schemas["maybe_todo"].Properties["data"]
+	if len(data.AnyOf) != 2 || data.AnyOf[0].Ref != "#/components/schemas/todo" || data.AnyOf[1].Type != "null" {
+		t.Errorf("data = %+v, want todo or null", data)
+	}
+}
+
 func TestEnvelope_Raw(t *testing.T) {
 	s := NewSpec(Config{})
 	s.SetSuccessEnvelope(envSuccess[Data]{})

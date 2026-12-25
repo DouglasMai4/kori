@@ -30,7 +30,7 @@ func TestCollision_Structs(t *testing.T) {
 		{reflect.TypeFor[*User](), "User", "name"},
 		{reflect.TypeFor[admin.User](), "admin_User", "role"},
 	} {
-		name := refName(r.schemaFor(tc.typ))
+		name := refName(r.elemSchema(tc.typ))
 		if name != tc.name {
 			t.Errorf("%v = %q, want %q", tc.typ, name, tc.name)
 		}
