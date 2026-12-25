@@ -3,7 +3,7 @@ module github.com/douglasmai4/kori/examples/validator
 go 1.26.3
 
 require (
-	github.com/douglasmai4/kori v0.7.0
+	github.com/douglasmai4/kori v1.0.0
 	github.com/go-playground/validator/v10 v10.30.3
 )
 
