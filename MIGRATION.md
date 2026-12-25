@@ -32,7 +32,7 @@ The two routers also behave differently:
 - **Regex and partial segments** (`/{id:[0-9]+}`, `/{id}.json`) do not exist in `http.ServeMux`. Validate with `BindPath`, or stay on Chi.
 - **Trailing slash**: `/users/` matches everything under it.
 - **`HEAD`** is answered by `GET` routes. Chi returns 405.
-- **Overlapping patterns** where neither is more specific, such as `/users/{id}` and `/{kind}/me`, panic at startup.
+- **Overlapping patterns** for the same method panic at startup when neither is more specific. `GET /x/logos/{id}` and `GET /x/{id}/members` work on Chi, but both match `/x/logos/members`, so `http.ServeMux` refuses the pair. Move one of them, for example to `GET /logos/{id}`, or stay on Chi.
 
 ## Changes on both routers
 
@@ -67,6 +67,7 @@ What changes:
 - **`int`** is documented as `int64`, and maps document the type of their values. Regenerate clients built from the spec.
 - **`[]byte` and types with `MarshalText`** are documented as strings, as they are sent. Types with `MarshalJSON` and no exported fields accept any value.
 - **Types with the same name in different packages** get separate schemas, such as `User` and `admin_User`. Before, the first one was used for both.
+- **`openapi.Raw(nil)`** documents a response without a body. Before, a 4xx or 5xx still got the error envelope.
 - **`NoSecurity` routes** are now documented as public when there is global security.
 - **Form bodies** need `Body: openapi.Form(x)` or `Body: openapi.Multipart(x)`. Unwrapped bodies are still documented as JSON.
 - **Chi regexes and `/*`** no longer appear in OpenAPI paths.
@@ -75,6 +76,6 @@ What changes:
 
 - **`kori.JSON`** encodes the value before writing. If that fails, the client gets a 500 instead of a 200 with a broken body.
 - **`SSEWriter.Send`** returns `kori.ErrInvalidSSEEvent` if the `ID` or `Event` has a line break. In `Data`, `\r` now starts a new `data:` line, as `\n` already did.
-- **`NewSSEWriter`** works behind middlewares whose writer only has an `Unwrap` method, and no longer sends the `Connection` header, which HTTP/2 forbids.
+- **`NewSSEWriter`** works behind middlewares whose writer only has an `Unwrap` method, and no longer sends the `Connection` header, which HTTP/2 forbids. It keeps a `Cache-Control` you set before calling it, and its only error is `kori.ErrStreamingNotSupported`: if the client is already gone, the first `Send` or `Ping` returns the error.
 - **404 and 405 responses** of the router can now follow Kori's error format, with [`kori.MuxErrors`](./README.md#custom-error-handler) or [Chi's hooks](./README.md#using-chi).
 - **`kori.GetErrorHandler`** is gone. In middlewares, replace `kori.GetErrorHandler()(w, r, err)` with `kori.HandleError(w, r, err)`, which also follows `kori.OnError`.
