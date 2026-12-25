@@ -14,7 +14,7 @@
 go get github.com/douglasmai4/kori/openapi
 ```
 
-Requires `github.com/douglasmai4/kori` (v0.1.0+). Go 1.26+.
+Requires `github.com/douglasmai4/kori` v1. Go 1.26+.
 
 ---
 
