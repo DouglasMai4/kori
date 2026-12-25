@@ -85,6 +85,53 @@ func TestNewSSEWriter_NoFlusher(t *testing.T) {
 	}
 }
 
+func TestNewSSEWriter_KeepsCacheControl(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Cache-Control", "no-cache, no-transform")
+	if _, err := NewSSEWriter(rec); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-cache, no-transform" {
+		t.Errorf("Cache-Control = %q, want the value set by the handler", got)
+	}
+}
+
+// goneWriter behaves like a connection whose client left before the first flush.
+type goneWriter struct{ *httptest.ResponseRecorder }
+
+var errGone = errors.New("connection reset")
+
+func (goneWriter) FlushError() error { return errGone }
+
+func TestNewSSEWriter_ClientGoneIsNotAHandlerError(t *testing.T) {
+	var handled, sendErr error
+	mux := http.NewServeMux()
+	GET(mux, "/events", func(w http.ResponseWriter, r *http.Request) error {
+		s, err := NewSSEWriter(w)
+		if err != nil {
+			return err
+		}
+		sendErr = s.SendData("x")
+		if err := s.Ping(); err != errGone {
+			t.Errorf("Ping = %v, want %v", err, errGone)
+		}
+		return nil
+	}, OnError(func(w http.ResponseWriter, r *http.Request, err error) { handled = err }))
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(goneWriter{rec}, httptest.NewRequest("GET", "/events", nil))
+
+	if handled != nil {
+		t.Errorf("error handler got %v after the response started", handled)
+	}
+	if sendErr != errGone {
+		t.Errorf("SendData = %v, want %v", sendErr, errGone)
+	}
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+		t.Errorf("response = %d %q, want 200 without a body", rec.Code, rec.Body)
+	}
+}
+
 func TestSSE_Send_FullEvent(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s, _ := NewSSEWriter(rec)
