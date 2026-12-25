@@ -1,5 +1,5 @@
-github.com/douglasmai4/kori v0.7.1-0.20261225181942-9d8dd448e63e h1:3Yff2oc96BjruKKE79EMpPTr3HcBhOP/TwB2/EgyIRo=
-github.com/douglasmai4/kori v0.7.1-0.20261225181942-9d8dd448e63e/go.mod h1:8HV4yt2Zi8cn9160+gabB/6uD+oT1JIEjYJKDI/f2cM=
+github.com/douglasmai4/kori v1.0.0 h1:QV3Ooqwtv3Qid4g561j/tpt/zQh9j+JVITn3UKka8bQ=
+github.com/douglasmai4/kori v1.0.0/go.mod h1:8HV4yt2Zi8cn9160+gabB/6uD+oT1JIEjYJKDI/f2cM=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
