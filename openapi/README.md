@@ -346,7 +346,7 @@ type Todo struct {
 
 | validate tag | Schema output |
 |---|---|
-| `required` | Added to `required` array (unless field is a pointer) |
+| `required` | Added to `required` array in requests (unless field is a pointer) |
 | `min=3`, `gte=3` (string) | `minLength: 3` |
 | `max=100`, `lte=100` (string) | `maxLength: 100` |
 | `min=1`, `gte=1` (numeric) | `minimum: 1` |
@@ -369,7 +369,14 @@ Pointer fields are nullable and excluded from `required`: their type becomes `["
 or `anyOf` with the reference and `null` for a pointer to a struct. The items of `[]*T` and `map[string]*T`
 are documented as `T` when it is a struct.
 
-Embedded (anonymous) structs are inlined.
+Embedded (anonymous) structs are inlined, unless their `json` tag has a name.
+
+### Required fields
+
+- In a struct used in any request, `required` lists the fields with `validate:"required"`.
+- In a struct used only in responses, it lists the fields that are always sent: those without `omitempty` or `omitzero`.
+
+To document exactly what a response sends, give it a struct of its own.
 
 ---
 

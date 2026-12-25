@@ -67,6 +67,7 @@ What changes:
 - **`int`** is documented as `int64`, and maps document the type of their values. Regenerate clients built from the spec.
 - **`[]byte` and types with `MarshalText`** are documented as strings, as they are sent. Types with `MarshalJSON` and no exported fields accept any value.
 - **Pointers to structs** are documented as nullable, with `anyOf`, and a nullable field with `oneof` includes `null` in its `enum`. Generated clients now see that these fields can be `null`.
+- **Fields of a response** are documented as `required` when they are always sent, that is, without `omitempty` or `omitzero`. Generated clients no longer see them as optional. A struct that is also used in a request keeps following `validate:"required"`.
 - **Types with the same name in different packages** get separate schemas, such as `User` and `admin_User`. Before, the first one was used for both.
 - **`openapi.Raw(nil)`** documents a response without a body. Before, a 4xx or 5xx still got the error envelope.
 - **`NoSecurity` routes** are now documented as public when there is global security.

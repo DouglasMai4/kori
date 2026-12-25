@@ -76,15 +76,10 @@ func (s *Spec) build() document {
 		doc.Security = s.globalSecurity
 	}
 
-	if len(s.paths) > 0 {
-		doc.Paths = make(map[string]pathItem, len(s.paths))
-		maps.Copy(doc.Paths, s.paths)
+	paths, schemas := s.published()
+	if len(paths) > 0 {
+		doc.Paths = paths
 	}
-
-	s.reg.mu.Lock()
-	schemas := make(map[string]*Schema, len(s.reg.schemas))
-	maps.Copy(schemas, s.reg.schemas)
-	s.reg.mu.Unlock()
 
 	schemes := make(map[string]SecurityScheme, len(s.securitySchemes))
 	maps.Copy(schemes, s.securitySchemes)

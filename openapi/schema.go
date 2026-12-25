@@ -253,6 +253,22 @@ func (r *registry) buildStructFieldsWith(t reflect.Type, subst map[reflect.Type]
 	s := &Schema{
 		Type:       "object",
 		Properties: make(map[string]*Schema),
+		customJSON: reflect.PointerTo(t).Implements(jsonMarshalerType),
+	}
+
+	// As in encoding/json, a field hides the embedded ones with its name.
+	own := make(map[string]bool)
+	for field := range t.Fields() {
+		if field.IsExported() && !isInlined(field) {
+			own[jsonFieldName(field)] = true
+		}
+	}
+	add := func(list *[]string, names ...string) {
+		for _, name := range names {
+			if !slices.Contains(*list, name) {
+				*list = append(*list, name)
+			}
+		}
 	}
 
 	for field := range t.Fields() {
@@ -262,17 +278,19 @@ func (r *registry) buildStructFieldsWith(t reflect.Type, subst map[reflect.Type]
 			continue
 		}
 
-		if field.Anonymous {
+		if isInlined(field) {
 			ft := field.Type
 			if ft.Kind() == reflect.Pointer {
 				ft = ft.Elem()
 			}
 			if ft.Kind() == reflect.Struct {
 				embedded := r.buildStructFieldsWith(ft, subst)
+				hidden := func(name string) bool { return own[name] }
+				maps.DeleteFunc(embedded.Properties, func(name string, _ *Schema) bool { return own[name] })
 				maps.Copy(s.Properties, embedded.Properties)
-				s.Required = append(s.Required, embedded.Required...)
+				add(&s.Required, slices.DeleteFunc(embedded.Required, hidden)...)
 				if field.Type.Kind() != reflect.Pointer {
-					s.alwaysSent = append(s.alwaysSent, embedded.alwaysSent...)
+					add(&s.alwaysSent, slices.DeleteFunc(embedded.alwaysSent, hidden)...)
 				}
 			}
 			continue
@@ -290,11 +308,11 @@ func (r *registry) buildStructFieldsWith(t reflect.Type, subst map[reflect.Type]
 
 		s.Properties[jsonName] = propSchema
 		if !omitsEmpty(field) {
-			s.alwaysSent = append(s.alwaysSent, jsonName)
+			add(&s.alwaysSent, jsonName)
 		}
 
 		if isRequired(field) {
-			s.Required = append(s.Required, jsonName)
+			add(&s.Required, jsonName)
 		}
 	}
 
@@ -435,6 +453,13 @@ func enumValues(options []string, kind reflect.Kind) []any {
 		values[i] = parseExampleValue(option, kind)
 	}
 	return values
+}
+
+// isInlined reports whether the fields of an embedded struct become fields of
+// the outer one. With a name in its `json` tag, it is a regular field.
+func isInlined(f reflect.StructField) bool {
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	return f.Anonymous && name == ""
 }
 
 func jsonFieldName(f reflect.StructField) string {

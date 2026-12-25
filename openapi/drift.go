@@ -198,8 +198,12 @@ func (d *routeDocs) checkResponse(res *drift.Response) []string {
 		return []string{name + ": body is not a valid JSON document"}
 	}
 
-	check := &valueCheck{reg: d.spec.reg}
-	check.value("", v, content.Schema)
+	d.spec.mu.RLock()
+	_, components := d.spec.published()
+	d.spec.mu.RUnlock()
+
+	check := &valueCheck{reg: &registry{schemas: components}}
+	check.value("", v, sentSchema(content.Schema))
 	if len(check.lines) == 0 {
 		return nil
 	}

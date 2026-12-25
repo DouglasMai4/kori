@@ -490,6 +490,34 @@ func TestCheck_NullStructPointers(t *testing.T) {
 	}
 }
 
+func TestCheck_OmittedFields(t *testing.T) {
+	type item struct {
+		Name string `json:"name,omitempty" validate:"required"`
+	}
+	for _, tc := range []struct {
+		name string
+		body any
+		want int
+	}{
+		{"optional in a response", nil, 0},
+		{"required in a shared struct", item{}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := openapi.NewSpec(openapi.Config{})
+			mux := http.NewServeMux()
+			kori.POST(mux, "/", sendJSON(200, item{}), doc.Route(openapi.RouteConfig{
+				Body: tc.body, Responses: map[int]any{200: item{}},
+			}))
+
+			ft := &fakeT{}
+			openapitest.Check(ft, doc, mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/", nil))
+			if len(ft.errors) != tc.want {
+				t.Errorf("got %q, want %d reports", ft.errors, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheck_RecursiveTypes(t *testing.T) {
 	type node struct {
 		Name     string  `json:"name"`
