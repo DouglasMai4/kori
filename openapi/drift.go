@@ -164,7 +164,7 @@ func (d *routeDocs) checkResponse(res *drift.Response) []string {
 	if !hasBody {
 		if res.IsJSON() && res.HasBody {
 			p := name + ": documented without a body, handler sends JSON"
-			if res.Status >= 400 {
+			if res.Status >= 400 && d.cfg.Responses[res.Status] == nil {
 				p += " (SetErrorEnvelope documents the body of errors declared as nil)"
 			}
 			return []string{p}

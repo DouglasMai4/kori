@@ -235,7 +235,7 @@ doc.SetDefaultResponses(map[int]any{500: nil})
 
 `Responses: map[int]any{200: &Todo{}}` is then documented as `SuccessResponse_Todo`,
 the same name as the `SuccessResponse[Todo]` generic. Wrap a body in `kopenapi.Raw(...)`
-to skip the envelope.
+to skip the envelope, or use `kopenapi.Raw(nil)` for a response without a body, such as a bare `404`.
 
 The envelope is only documentation. At runtime, write it with a small helper and an error handler:
 

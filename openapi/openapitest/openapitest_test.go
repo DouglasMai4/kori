@@ -142,6 +142,8 @@ func TestCheck(t *testing.T) {
 		{name: "error without a body", cfg: openapi.RouteConfig{Responses: map[int]any{404: nil}},
 			handler: func(http.ResponseWriter, *http.Request) error { return kori.NotFound("no") },
 			want:    []string{"response 404: documented without a body, handler sends JSON (SetErrorEnvelope"}},
+		{name: "error documented as Raw(nil)", cfg: openapi.RouteConfig{Responses: map[int]any{404: openapi.Raw(nil)}},
+			handler: func(w http.ResponseWriter, _ *http.Request) error { w.WriteHeader(404); return nil }},
 		{name: "wrong field type", cfg: openapi.RouteConfig{Responses: todo},
 			handler: sendJSON(200, wrongType{ID: "1"}),
 			want:    []string{"response 200: documented as openapitest_test.checkedTodo", "id: documented as integer, sent as string"}},

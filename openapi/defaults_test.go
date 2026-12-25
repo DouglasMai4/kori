@@ -134,6 +134,21 @@ func TestEnvelope_Raw(t *testing.T) {
 	}
 }
 
+func TestEnvelope_RawNil(t *testing.T) {
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(envSuccess[Data]{})
+	s.SetErrorEnvelope(envError{})
+	op := s.buildOperation("GET", "/health", RouteConfig{Responses: map[int]any{200: Raw(nil), 404: Raw(nil), 500: nil}})
+	for _, status := range []string{"200", "404"} {
+		if got := op.Responses[status].Content; got != nil {
+			t.Errorf("%s content = %v, want none", status, got)
+		}
+	}
+	if op.Responses["500"].Content == nil {
+		t.Error("500 declared as nil should keep the error envelope")
+	}
+}
+
 func TestEnvelope_NameMatchesGenericInstantiation(t *testing.T) {
 	s := NewSpec(Config{})
 	s.SetSuccessEnvelope(envSuccess[Data]{})

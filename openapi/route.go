@@ -194,7 +194,7 @@ func (s *Spec) responseSchema(status int, body any) *Schema {
 	s.mu.RUnlock()
 
 	if raw, ok := body.(rawBody); ok {
-		body, success = raw.v, nil
+		body, success, errBody = raw.v, nil, nil
 	}
 
 	if body == nil {
