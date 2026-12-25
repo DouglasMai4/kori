@@ -365,7 +365,7 @@ type Todo struct {
 | `unique` (slice) | `uniqueItems: true` |
 | `dive,max=30` | The rules after `dive` apply to `items` |
 
-Pointer fields are nullable and excluded from `required`: their type becomes `["type", "null"]`,
+Pointer fields are nullable and, in requests, excluded from `required`: their type becomes `["type", "null"]`,
 or `anyOf` with the reference and `null` for a pointer to a struct. The items of `[]*T` and `map[string]*T`
 are documented as `T` when it is a struct.
 
