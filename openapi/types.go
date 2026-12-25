@@ -33,7 +33,7 @@ type Operation struct {
 	Parameters  []Parameter           `json:"parameters,omitempty"`
 	RequestBody *RequestBody          `json:"requestBody,omitempty"`
 	Responses   Responses             `json:"responses"`
-	Security    []SecurityRequirement `json:"security,omitempty"`
+	Security    []SecurityRequirement `json:"security,omitzero"`
 }
 
 // Parameter represents an OpenAPI parameter (path, query, or header).
@@ -77,7 +77,8 @@ type components struct {
 // Schema represents an OpenAPI schema object.
 // Generated automatically from Go types via the Spec builder.
 type Schema struct {
-	Ref string `json:"$ref,omitempty"`
+	Ref   string    `json:"$ref,omitempty"`
+	AnyOf []*Schema `json:"anyOf,omitempty"` // a reference or null, for pointers to structs
 
 	Type        any    `json:"type,omitempty"`   // string or []string (OpenAPI 3.1 nullable)
 	Format      string `json:"format,omitempty"` // "int32","int64","float","double","email","uuid","uri","date-time"
@@ -93,14 +94,24 @@ type Schema struct {
 	MinItems *int    `json:"minItems,omitempty"`
 	MaxItems *int    `json:"maxItems,omitempty"`
 
+	UniqueItems bool `json:"uniqueItems,omitempty"`
+
 	MinLength *int   `json:"minLength,omitempty"`
 	MaxLength *int   `json:"maxLength,omitempty"`
 	Pattern   string `json:"pattern,omitempty"`
 	Enum      []any  `json:"enum,omitempty"`
+
+	ContentMediaType string `json:"contentMediaType,omitempty"`
+	ContentEncoding  string `json:"contentEncoding,omitempty"`
 
 	Minimum          *float64 `json:"minimum,omitempty"`
 	Maximum          *float64 `json:"maximum,omitempty"`
 	ExclusiveMinimum *float64 `json:"exclusiveMinimum,omitempty"`
 	ExclusiveMaximum *float64 `json:"exclusiveMaximum,omitempty"`
 	MultipleOf       *float64 `json:"multipleOf,omitempty"`
+
+	// alwaysSent lists the properties that encoding/json never omits.
+	alwaysSent []string
+	// customJSON marks types with a MarshalJSON method, which may omit any property.
+	customJSON bool
 }

@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/douglasmai4/kori"
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 )
 
 type ContactInput struct {
@@ -35,23 +33,19 @@ type GalleryInput struct {
 }
 
 func main() {
-	r := chi.NewRouter()
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(30 * time.Second))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", serveHomePage)
 
-	r.Get("/", serveHomePage)
-
-	kori.POST(r, "/contact", handleContact)
-	kori.POST(r, "/profile", handleProfile)
-	kori.POST(r, "/gallery", handleGallery)
+	kori.POST(mux, "/contact", handleContact)
+	kori.POST(mux, "/profile", handleProfile)
+	kori.POST(mux, "/gallery", handleGallery)
 
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8082"
 	}
 	log.Printf("forms demo listening on :%s", port)
-	if err := http.ListenAndServe(":"+port, r); err != nil {
+	if err := http.ListenAndServe(":"+port, logRequests(mux)); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -243,4 +237,12 @@ func saveFile(fh *multipart.FileHeader, subdir string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(subdir, name), nil
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		log.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start))
+	})
 }

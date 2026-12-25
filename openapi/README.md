@@ -26,7 +26,6 @@ package main
 import (
     "net/http"
 
-    "github.com/go-chi/chi/v5"
     "github.com/douglasmai4/kori"
     kopenapi "github.com/douglasmai4/kori/openapi"
 )
@@ -43,9 +42,9 @@ func main() {
         Version: "1.0.0",
     })
 
-    r := chi.NewRouter()
+    mux := http.NewServeMux()
 
-    kori.GET(r, "/todos", listTodos,
+    kori.GET(mux, "/todos", listTodos,
         spec.Route(kopenapi.RouteConfig{
             Summary: "List todos",
             Tags:    []string{"todos"},
@@ -57,10 +56,10 @@ func main() {
     )
 
     // Serve the spec
-    r.Get("/openapi.json", spec.JSONHandler())
-    r.Get("/docs", spec.ScalarHandler("/openapi.json"))
+    mux.Handle("GET /openapi.json", spec.JSONHandler())
+    mux.Handle("GET /docs", spec.ScalarHandler("/openapi.json"))
 
-    http.ListenAndServe(":8080", r)
+    http.ListenAndServe(":8080", mux)
 }
 ```
 
@@ -92,7 +91,7 @@ type ListParams struct {
     Done  string `query:"done" validate:"omitempty,oneof=true false"`
 }
 
-kori.GET(r, "/todos", listTodos,
+kori.GET(mux, "/todos", listTodos,
     spec.Route(kopenapi.RouteConfig{
         OperationID: "listTodos",        // optional — auto-generated if empty
         Summary:     "List todos",
@@ -111,10 +110,25 @@ kori.GET(r, "/todos", listTodos,
 ```
 
 - `Params` — a struct with `path`, `query`, `header` tags. Path params are automatically `required`.
-- `Body` — a struct. Skipped for GET, HEAD, DELETE, OPTIONS, TRACE.
+- `Body` — a struct, documented as JSON. Skipped for GET, HEAD, DELETE, OPTIONS, TRACE. For forms, see [Form bodies](#form-bodies).
 - `Responses` — if empty, generates a `default` response with no schema.
 - `Security` — per-route security requirements (overrides global `SetGlobalSecurity`).
 - `NoSecurity` — set to `true` to mark an endpoint as unauthenticated (empty `security: []`).
+
+### Form bodies
+
+Wrap `Body` in `Form` or `Multipart` when the handler uses `kori.BindForm` or `kori.BindMultipart`. Fields are documented with the names of their `form` tags, and `*multipart.FileHeader` fields as binary files:
+
+```go
+type UploadForm struct {
+    Title  string                  `form:"title"  validate:"required"`
+    Cover  *multipart.FileHeader   `form:"cover"  validate:"required"`
+    Photos []*multipart.FileHeader `form:"photos"`
+}
+
+kopenapi.RouteConfig{Body: kopenapi.Form(ContactForm{})}      // application/x-www-form-urlencoded
+kopenapi.RouteConfig{Body: kopenapi.Multipart(UploadForm{})}  // multipart/form-data
+```
 
 ---
 
@@ -165,8 +179,14 @@ kori.GET(api, "/projects", listProjects,
 
 ```go
 kopenapi.Require("bearer")                // bearer with no scopes
-kopenapi.Require("bearer", "apiKey")      // ANY of the listed schemes (OR)
+kopenapi.Require("bearer", "apiKey")      // ALL of the listed schemes (AND)
 kopenapi.RequireScopes("oauth", "read")   // OAuth2 with required scopes
+```
+
+To accept any of several schemes, pass one requirement for each:
+
+```go
+spec.SetGlobalSecurity(kopenapi.Require("bearer"), kopenapi.Require("apiKey")) // bearer OR apiKey
 ```
 
 ### Group defaults
@@ -215,7 +235,7 @@ doc.SetDefaultResponses(map[int]any{500: nil})
 
 `Responses: map[int]any{200: &Todo{}}` is then documented as `SuccessResponse_Todo`,
 the same name as the `SuccessResponse[Todo]` generic. Wrap a body in `kopenapi.Raw(...)`
-to skip the envelope.
+to skip the envelope, or use `kopenapi.Raw(nil)` for a response without a body, such as a bare `404`.
 
 The envelope is only documentation. At runtime, write it with a small helper and an error handler:
 
@@ -253,9 +273,55 @@ curl http://localhost:8080/openapi.json  # see securitySchemes + security in eac
 
 ---
 
+## Checking the documentation in tests
+
+`RouteConfig` repeats what the handler already does, so the two can drift apart. The `openapitest` package makes your tests fail when they do. Wrap the router with `openapitest.Check` and send the same requests as before:
+
+```go
+func TestCreateTodo(t *testing.T) {
+    mux, doc := newAPI() // your function that registers the routes
+    api := openapitest.Check(t, doc, mux)
+
+    req := httptest.NewRequest("POST", "/todos", strings.NewReader(`{"title":"Buy milk"}`))
+    rec := httptest.NewRecorder()
+    api.ServeHTTP(rec, req)
+}
+```
+
+```
+POST /todos does not match its documentation:
+  request body: documented as api.CreateTodo, handler binds api.NewTodo
+    priority: read but not documented
+  response 409: not documented, only 201, 422
+```
+
+It also works with a server: `httptest.NewServer(openapitest.Check(t, doc, mux))`.
+
+| | Compared with `RouteConfig` |
+|---|---|
+| `Params` | Names, types, and limits of the structs passed to `kori.Bind`, `BindPath`, `BindQuery`, and `BindHeader` |
+| `Body` | Fields, types, and limits of the struct passed to `kori.BindJSON`, `BindForm`, or `BindMultipart` |
+| `Responses` | The status, and the fields and types of the JSON sent, including errors and envelopes |
+
+Types may have different names, as long as they describe the same thing. Responses are compared as sent, so `kori.RawJSON` and direct writes to `w` count too.
+
+What it can't see:
+
+- Routes that receive no request in your tests, and routes without `doc.Route`.
+- Values read directly from the request, such as `r.PathValue` or `r.URL.Query()`. If a handler binds only part of its query and reads the rest directly, the rest is reported as not read.
+- Items of a list that was empty in the response.
+
+A nil slice is sent as `null`, which does not match a documented array, so it is reported.
+
+---
+
 ## Schema generation
 
 Structs passed to `Body` and `Responses` are automatically converted to OpenAPI schemas and registered under `#/components/schemas/`.
+
+A schema is named after its type. If two packages have a type with the same name, the first one documented keeps the short name and the others are qualified by package: `User` and `admin_User`.
+
+Maps document the type of their values, and `int` is documented as `int64`. `[]byte` and types with a `MarshalText` method are documented as strings. Types with a `MarshalJSON` method accept any value, unless they are structs with exported fields, which are documented as usual.
 
 ### Struct tags
 
@@ -272,7 +338,7 @@ type Todo struct {
 | Tag | Effect |
 |-----|--------|
 | `json` | Field name in the schema |
-| `validate` | Enriches schema with `minLength`, `maxLength`, `minimum`, `maximum`, `format`, `enum` |
+| `validate` | Enriches schema with `minLength`, `maxLength`, `minItems`, `maxItems`, `minimum`, `maximum`, `format`, `enum` |
 | `doc` | Sets `description` on the schema property |
 | `example` | Sets `example` value (auto-parsed to int/bool when applicable) |
 
@@ -280,23 +346,37 @@ type Todo struct {
 
 | validate tag | Schema output |
 |---|---|
-| `required` | Added to `required` array (unless field is a pointer) |
-| `min=3` (string) | `minLength: 3` |
-| `max=100` (string) | `maxLength: 100` |
-| `min=1` (numeric) | `minimum: 1` |
-| `max=100` (numeric) | `maximum: 100` |
-| `gt=0` | `exclusiveMinimum: 0` |
-| `lt=100` | `exclusiveMaximum: 100` |
-| `len=10` | `minLength: 10, maxLength: 10` |
+| `required` | Added to `required` array in requests (unless field is a pointer) |
+| `min=3`, `gte=3` (string) | `minLength: 3` |
+| `max=100`, `lte=100` (string) | `maxLength: 100` |
+| `min=1`, `gte=1` (numeric) | `minimum: 1` |
+| `max=100`, `lte=100` (numeric) | `maximum: 100` |
+| `min=1`, `max=10` (slice) | `minItems: 1`, `maxItems: 10` |
+| `gt=0` (numeric) | `exclusiveMinimum: 0` |
+| `lt=100` (numeric) | `exclusiveMaximum: 100` |
+| `len=10` (string) | `minLength: 10, maxLength: 10` |
 | `email` | `format: email` |
-| `uuid`, `uuid4` | `format: uuid` |
-| `url`, `uri` | `format: uri` |
-| `datetime` | `format: date-time` |
+| `uuid`, `uuid3`, `uuid4`, `uuid5` | `format: uuid` |
+| `url`, `uri`, `http_url` | `format: uri` |
+| `ipv4`, `ipv6` | `format: ipv4`, `format: ipv6` |
+| `datetime=2006-01-02` | `format: date` |
+| `datetime=2006-01-02T15:04:05Z07:00` | `format: date-time` |
 | `oneof=a b c` | `enum: ["a","b","c"]` |
+| `unique` (slice) | `uniqueItems: true` |
+| `dive,max=30` | The rules after `dive` apply to `items` |
 
-Pointer fields are treated as nullable (`["type", "null"]`) and excluded from `required`.
+Pointer fields are nullable and, in requests, excluded from `required`: their type becomes `["type", "null"]`,
+or `anyOf` with the reference and `null` for a pointer to a struct. The items of `[]*T` and `map[string]*T`
+are documented as `T` when it is a struct.
 
-Embedded (anonymous) structs are inlined.
+Embedded (anonymous) structs are inlined, unless their `json` tag has a name.
+
+### Required fields
+
+- In a struct used in any request, `required` lists the fields with `validate:"required"`.
+- In a struct used only in responses, it lists the fields that are always sent: those without `omitempty` or `omitzero`.
+
+To document exactly what a response sends, give it a struct of its own.
 
 ---
 
@@ -351,15 +431,17 @@ If `OperationID` is empty, it is generated from the method and path pattern:
 
 Version segments (e.g. `v1`, `v2`) are stripped. The last noun is singularized.
 
+Chi patterns are converted to OpenAPI paths: `/users/{id:[0-9]+}` becomes `/users/{id}`, and `/files/*` becomes `/files/{*}`, documented by a `path:"*"` field. The regex of a string parameter becomes its `pattern`.
+
 ---
 
-## Coexistence with plain Chi
+## Undocumented routes
 
-`kori/openapi` works with any `chi.Router`. Routes without `spec.Route(...)` are simply not documented:
+`kori/openapi` works with any `kori.Router`: `http.ServeMux`, Chi, or a group. Routes without `spec.Route(...)` are simply not documented:
 
 ```go
-r.Get("/health", healthHandler)                      // undocumented
-kori.GET(r, "/todos", listTodos, spec.Route(cfg))    // documented
+mux.HandleFunc("GET /health", healthHandler)          // undocumented
+kori.GET(mux, "/todos", listTodos, spec.Route(cfg))    // documented
 ```
 
 ---

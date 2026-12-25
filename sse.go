@@ -9,11 +9,19 @@ import (
 	"strings"
 )
 
-// ErrStreamingNotSupported is returned when the ResponseWriter does not
-// implement http.Flusher and therefore cannot be used for SSE.
+// ErrStreamingNotSupported is returned when neither the ResponseWriter nor any
+// writer it wraps (see http.ResponseController) can flush, as SSE requires.
 var ErrStreamingNotSupported = errors.New("kori: response writer does not support streaming (does not implement http.Flusher)")
 
+// ErrInvalidSSEEvent is returned by Send when the ID or Event of an event has a
+// line break, which would let its value add fields or events to the stream.
+var ErrInvalidSSEEvent = errors.New("kori: SSE event ID and name must not contain line breaks")
+
+// sseLineBreaks normalizes the three line breaks that SSE clients recognize.
+var sseLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 // SSEEvent represents a single Server-Sent Event.
+// Data may have several lines; ID and Event may not.
 type SSEEvent struct {
 	ID    string
 	Event string
@@ -23,34 +31,59 @@ type SSEEvent struct {
 
 // SSEWriter writes Server-Sent Events to an http.ResponseWriter.
 type SSEWriter struct {
-	w       http.ResponseWriter
-	flusher http.Flusher
+	w        http.ResponseWriter
+	rc       *http.ResponseController
+	startErr error
 }
 
 // NewSSEWriter creates an SSEWriter, sets the SSE headers, and flushes the
-// initial response. Returns ErrStreamingNotSupported if the ResponseWriter
-// does not support flushing.
+// initial response. A Cache-Control header that is already set is kept;
+// otherwise it is "no-cache".
+//
+// The only error it returns is ErrStreamingNotSupported, before writing
+// anything, if the ResponseWriter does not support flushing. A handler can
+// return it as is. If the client is already gone, the first Send or Ping
+// reports it.
 func NewSSEWriter(w http.ResponseWriter) (*SSEWriter, error) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if !canFlush(w) {
 		return nil, ErrStreamingNotSupported
 	}
 
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
-	h.Set("Connection", "keep-alive")
+	if h.Get("Cache-Control") == "" {
+		h.Set("Cache-Control", "no-cache")
+	}
 	h.Set("X-Accel-Buffering", "no")
 
 	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
 
-	return &SSEWriter{w: w, flusher: flusher}, nil
+	s := &SSEWriter{w: w, rc: http.NewResponseController(w)}
+	s.startErr = s.rc.Flush()
+	return s, nil
+}
+
+// canFlush looks for a writer that http.ResponseController can flush, without
+// flushing it, so that the response is still untouched if there is none.
+func canFlush(w http.ResponseWriter) bool {
+	for {
+		switch t := w.(type) {
+		case http.Flusher, interface{ FlushError() error }:
+			return true
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = t.Unwrap()
+		default:
+			return false
+		}
+	}
 }
 
 // Send writes event to the stream and flushes immediately.
 //
-// Returns an error if the underlying write fails, which usually means
+// Returns ErrInvalidSSEEvent, without writing anything, if the ID or Event has
+// a line break.
+//
+// Returns any other error if the underlying write fails, which usually means
 // the client has disconnected. Callers should treat a write error as a
 // normal end-of-stream signal rather than an application error:
 //
@@ -58,6 +91,10 @@ func NewSSEWriter(w http.ResponseWriter) (*SSEWriter, error) {
 //	    return nil // client gone, stop the loop
 //	}
 func (s *SSEWriter) Send(event SSEEvent) error {
+	if strings.ContainsAny(event.ID, "\r\n") || strings.ContainsAny(event.Event, "\r\n") {
+		return ErrInvalidSSEEvent
+	}
+
 	var b strings.Builder
 
 	if event.ID != "" {
@@ -78,7 +115,7 @@ func (s *SSEWriter) Send(event SSEEvent) error {
 		b.WriteByte('\n')
 	}
 
-	for line := range strings.SplitSeq(event.Data, "\n") {
+	for line := range strings.SplitSeq(sseLineBreaks.Replace(event.Data), "\n") {
 		b.WriteString("data: ")
 		b.WriteString(line)
 		b.WriteByte('\n')
@@ -86,12 +123,17 @@ func (s *SSEWriter) Send(event SSEEvent) error {
 
 	b.WriteByte('\n') // blank line = end of event
 
-	if _, err := fmt.Fprint(s.w, b.String()); err != nil {
+	return s.write(b.String())
+}
+
+func (s *SSEWriter) write(frame string) error {
+	if s.startErr != nil {
+		return s.startErr
+	}
+	if _, err := fmt.Fprint(s.w, frame); err != nil {
 		return err
 	}
-
-	s.flusher.Flush()
-	return nil
+	return s.rc.Flush()
 }
 
 // SendData sends a data-only event.
@@ -141,10 +183,5 @@ func (s *SSEWriter) SendJSON(v any) error {
 //	    }
 //	}
 func (s *SSEWriter) Ping() error {
-	if _, err := fmt.Fprint(s.w, ": ping\n\n"); err != nil {
-		return err
-	}
-
-	s.flusher.Flush()
-	return nil
+	return s.write(": ping\n\n")
 }

@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func asHTTPError(t *testing.T, err error) *HTTPError {
@@ -140,7 +138,7 @@ func TestBindPath_Scalars(t *testing.T) {
 		Slug string `path:"slug"`
 	}
 
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	var captured Params
 	var bindErr error
 	GET(r, "/items/{id}/{slug}", func(w http.ResponseWriter, req *http.Request) error {
@@ -164,7 +162,7 @@ func TestBindPath_InvalidReturns400(t *testing.T) {
 		ID int `path:"id"`
 	}
 
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	var bindErr error
 	GET(r, "/items/{id}", func(w http.ResponseWriter, req *http.Request) error {
 		var p Params
@@ -315,7 +313,7 @@ func TestBind_CombinesPathQueryHeader(t *testing.T) {
 		Trace string `header:"X-Trace"`
 	}
 
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	var captured Params
 	var bindErr error
 	GET(r, "/x/{id}", func(w http.ResponseWriter, req *http.Request) error {
@@ -471,7 +469,7 @@ func TestBind_EmbeddedStructs(t *testing.T) {
 		Q  string `query:"q"`
 	}
 
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	var captured Params
 	var bindErr error
 	GET(r, "/items/{id}", func(w http.ResponseWriter, req *http.Request) error {
@@ -570,5 +568,71 @@ func TestSetScalar_UintAndFloatVariants(t *testing.T) {
 	}
 	if p.U8 != 200 || p.I64 != -9000000000 || p.F32 != 1.5 {
 		t.Errorf("got %+v", p)
+	}
+}
+
+func TestBind_NumberOverflowReturns400(t *testing.T) {
+	type query struct {
+		I8   int8    `query:"i8"`
+		I16  int16   `query:"i16"`
+		I32  int32   `query:"i32"`
+		U8   uint8   `query:"u8"`
+		U16  uint16  `query:"u16"`
+		U32  uint32  `query:"u32"`
+		F32  float32 `query:"f32"`
+		Ptr  *int8   `query:"ptr"`
+		List []int8  `query:"list"`
+	}
+
+	bindQuery := func(raw string) error {
+		var dst query
+		return BindQuery(httptest.NewRequest(http.MethodGet, "/?"+raw, nil), &dst)
+	}
+
+	for _, raw := range []string{
+		"i8=127", "i8=-128", "i16=32767", "i32=2147483647",
+		"u8=255", "u16=65535", "u32=4294967295", "f32=3.4e38",
+		"ptr=127", "list=1,127",
+	} {
+		if err := bindQuery(raw); err != nil {
+			t.Errorf("%s: unexpected error %v", raw, err)
+		}
+	}
+
+	errs := map[string]error{}
+	for _, raw := range []string{
+		"i8=300", "i8=-129", "i16=32768", "i32=2147483648",
+		"u8=256", "u16=65536", "u32=4294967296", "f32=1e39",
+		"ptr=128", "list=1,128",
+	} {
+		errs["query "+raw] = bindQuery(raw)
+	}
+
+	pathReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	pathReq.SetPathValue("n", "300")
+	errs["path"] = BindPath(pathReq, &struct {
+		N int8 `path:"n"`
+	}{})
+
+	headerReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	headerReq.Header.Set("X-N", "300")
+	errs["header"] = BindHeader(headerReq, &struct {
+		N int8 `header:"X-N"`
+	}{})
+
+	for name, body := range map[string]string{"form": "n=300", "form slice": "list=1&list=300"} {
+		formReq := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		formReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		errs[name] = BindForm(formReq, &struct {
+			N    int8   `form:"n"`
+			List []int8 `form:"list"`
+		}{})
+	}
+
+	for name, err := range errs {
+		var he *HTTPError
+		if !errors.As(err, &he) || he.Status != http.StatusBadRequest {
+			t.Errorf("%s: error = %v, want a 400 HTTPError", name, err)
+		}
 	}
 }

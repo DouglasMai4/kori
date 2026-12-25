@@ -75,6 +75,7 @@ func OpenIDConnect(discoveryURL string) SecurityScheme {
 }
 
 // Require creates a security requirement for the given scheme names (no scopes).
+// All of them are needed; to accept any one, pass a separate Require for each.
 func Require(schemes ...string) SecurityRequirement {
 	req := make(SecurityRequirement, len(schemes))
 	for _, s := range schemes {

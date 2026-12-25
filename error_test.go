@@ -154,7 +154,7 @@ func TestDefaultErrorHandler_WrappedHTTPError(t *testing.T) {
 	}
 }
 
-func TestSetErrorHandler_And_Get(t *testing.T) {
+func TestSetErrorHandler(t *testing.T) {
 	t.Cleanup(func() { SetErrorHandler(defaultErrorHandler) })
 
 	called := false
@@ -166,16 +166,12 @@ func TestSetErrorHandler_And_Get(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/", nil)
-	getErrorHandler()(rec, req, errors.New("x"))
+	HandleError(rec, req, errors.New("x"))
 
 	if !called {
 		t.Error("custom error handler was not invoked")
 	}
 	if rec.Code != 599 {
 		t.Errorf("status = %d, want 599", rec.Code)
-	}
-
-	if fmt.Sprintf("%p", GetErrorHandler()) != fmt.Sprintf("%p", getErrorHandler()) {
-		t.Error("GetErrorHandler and getErrorHandler disagree")
 	}
 }

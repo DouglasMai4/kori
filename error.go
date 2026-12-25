@@ -65,7 +65,8 @@ func InternalServerError(msg string, details ...any) *HTTPError {
 }
 
 // ErrorHandler is a function that writes an error response.
-// Replace the default with SetErrorHandler to customize error handling.
+// Set it for a router, group or route with OnError, or for the whole process
+// with SetErrorHandler.
 type ErrorHandler func(w http.ResponseWriter, r *http.Request, err error)
 
 var (
@@ -73,8 +74,8 @@ var (
 	errHandler ErrorHandler = defaultErrorHandler
 )
 
-// SetErrorHandler replaces the default error handler.
-// The handler receives every error returned from a Handler.
+// SetErrorHandler replaces the default error handler, used by every route
+// without an OnError of its own.
 //
 //	SetErrorHandler(func(w http.ResponseWriter, r *http.Request, err error) {
 //	    w.Write([]byte("custom error: " + err.Error()))
@@ -91,9 +92,20 @@ func getErrorHandler() ErrorHandler {
 	return errHandler
 }
 
-// GetErrorHandler returns the current error handler.
-func GetErrorHandler() ErrorHandler {
-	return getErrorHandler()
+// HandleError writes err with the error handler of the current route, set with
+// OnError, or with the default one. Use it in middlewares, so that their errors
+// look like those returned by handlers.
+//
+//	if !authorized(r) {
+//	    kori.HandleError(w, r, kori.Unauthorized("missing token"))
+//	    return
+//	}
+func HandleError(w http.ResponseWriter, r *http.Request, err error) {
+	h := settingsOf(r).errorHandler
+	if h == nil {
+		h = getErrorHandler()
+	}
+	h(w, r, err)
 }
 
 func defaultErrorHandler(w http.ResponseWriter, r *http.Request, err error) {

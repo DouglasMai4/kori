@@ -28,7 +28,7 @@ func defaultsOf(ri *kori.RouteInfo) *routeDefaults {
 // Responses returns an Option that adds default responses to every documented
 // route it applies to. Attach it to a group with kori.With; responses declared
 // in RouteConfig take precedence. A nil body uses the error envelope for
-// 4xx/5xx statuses (see SetErrorEnvelope).
+// 4xx/5xx statuses (see SetErrorEnvelope); Raw(nil) documents no body.
 //
 //	authed := kori.With(r, kori.Use(auth), doc.Responses(map[int]any{401: nil}))
 func (s *Spec) Responses(m map[int]any) kori.Option {
@@ -97,9 +97,10 @@ func (s *Spec) SetErrorEnvelope(body any) {
 
 type rawBody struct{ v any }
 
-// Raw marks a response body that must not be wrapped in the success envelope.
+// Raw opts a response out of the envelopes: its body is documented as is, and
+// Raw(nil) documents a response without a body, even for 4xx and 5xx.
 //
-//	Responses: map[int]any{200: openapi.Raw(&Health{})}
+//	Responses: map[int]any{200: openapi.Raw(&Health{}), 404: openapi.Raw(nil)}
 func Raw(body any) any { return rawBody{body} }
 
 // withDefaults merges global and route defaults into cfg.

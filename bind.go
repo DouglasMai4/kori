@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/douglasmai4/kori/internal/contract"
 )
 
 // ErrInvalidBindTarget is returned when the Bind destination is not a non-nil pointer to a struct.
@@ -23,8 +23,8 @@ func init() {
 	maxBodyBytes.Store(4 << 20)
 }
 
-// SetMaxBodyBytes sets the maximum size of a JSON request body.
-// Default is 4 MB.
+// SetMaxBodyBytes sets the default maximum size of a JSON request body, 4 MB
+// if not called. MaxBodyBytes overrides it for a router, group or route.
 func SetMaxBodyBytes(n int64) {
 	maxBodyBytes.Store(n)
 }
@@ -35,6 +35,7 @@ func SetMaxBodyBytes(n int64) {
 //	var params ListUsersParams
 //	kori.BindQuery(r, &params)
 func BindQuery(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Query)
 	if err := decodeQuery(r, dst); err != nil {
 		return err
 	}
@@ -42,12 +43,13 @@ func BindQuery(r *http.Request, dst any) error {
 	return validateStruct(dst)
 }
 
-// BindPath decodes chi URL parameters into dst and validates it.
+// BindPath decodes path parameters (http.Request.PathValue) into dst and validates it.
 // dst must be a pointer to a struct with `path` tags.
 //
 //	var params UserParams
 //	kori.BindPath(r, &params)
 func BindPath(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Path)
 	if err := decodePath(r, dst); err != nil {
 		return err
 	}
@@ -58,6 +60,7 @@ func BindPath(r *http.Request, dst any) error {
 // BindHeader decodes HTTP headers into dst and validates it.
 // dst must be a pointer to a struct with `header` tags.
 func BindHeader(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Header)
 	if err := decodeHeader(r, dst); err != nil {
 		return err
 	}
@@ -66,10 +69,12 @@ func BindHeader(r *http.Request, dst any) error {
 }
 
 // BindJSON decodes the request body as JSON into dst and validates it.
-// Body is limited to 4 MB by default; configure it with SetMaxBodyBytes.
+// Body is limited to 4 MB by default; configure it with
+// MaxBodyBytes or SetMaxBodyBytes.
 // Returns a 413 HTTPError if the body exceeds the limit and a 422 HTTPError
 // on validation failure.
 func BindJSON(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.JSON)
 	if _, err := bindTarget(dst); err != nil {
 		return err
 	}
@@ -79,16 +84,15 @@ func BindJSON(r *http.Request, dst any) error {
 	}
 
 	limit := maxBodyBytes.Load()
+	if n := settingsOf(r).maxBodyBytes; n != nil {
+		limit = *n
+	}
 
-	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	data, err := io.ReadAll(limitBody(r, limit))
 	defer r.Body.Close()
 
 	if err != nil {
-		return BadRequest("cannot read request body", err.Error())
-	}
-
-	if int64(len(data)) > limit {
-		return NewError(http.StatusRequestEntityTooLarge, "request body too large")
+		return bodyError("cannot read request body", err)
 	}
 
 	if len(data) == 0 {
@@ -105,6 +109,7 @@ func BindJSON(r *http.Request, dst any) error {
 // Bind decodes path, query, and header params into dst and validates it.
 // Convenience wrapper around BindPath + BindQuery + BindHeader.
 func Bind(r *http.Request, dst any) error {
+	contract.RecordBind(r, dst, contract.Path, contract.Query, contract.Header)
 	if err := decodePath(r, dst); err != nil {
 		return err
 	}
@@ -132,7 +137,7 @@ func decodePath(r *http.Request, dst any) error {
 		tag:       "path",
 		errPrefix: "invalid path param: ",
 		get: func(key string) (string, bool) {
-			v := chi.URLParam(r, key)
+			v := r.PathValue(key)
 			return v, v != ""
 		},
 	})
@@ -214,14 +219,24 @@ func decodeFields(rv reflect.Value, src source) error {
 }
 
 func decodeEmbedded(fv reflect.Value, src source) error {
+	if fv, ok := embeddedStruct(fv); ok {
+		return decodeFields(fv, src)
+	}
+
+	return nil
+}
+
+// embeddedStruct returns the struct whose fields fv promotes, allocating it if
+// fv is a nil pointer.
+func embeddedStruct(fv reflect.Value) (reflect.Value, bool) {
 	if fv.Kind() == reflect.Pointer {
 		if fv.Type().Elem().Kind() != reflect.Struct {
-			return nil
+			return fv, false
 		}
 
 		if fv.IsNil() {
 			if !fv.CanSet() {
-				return nil
+				return fv, false
 			}
 			fv.Set(reflect.New(fv.Type().Elem()))
 		}
@@ -229,11 +244,7 @@ func decodeEmbedded(fv reflect.Value, src source) error {
 		fv = fv.Elem()
 	}
 
-	if fv.Kind() != reflect.Struct || isTextUnmarshaler(fv.Type()) {
-		return nil
-	}
-
-	return decodeFields(fv, src)
+	return fv, fv.Kind() == reflect.Struct && !isTextUnmarshaler(fv.Type())
 }
 
 func decodeField(fv reflect.Value, key string, src source) error {
@@ -292,21 +303,21 @@ func setScalar(fv reflect.Value, raw string) error {
 		fv.SetString(raw)
 
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n, err := strconv.ParseInt(raw, 10, 64)
+		n, err := strconv.ParseInt(raw, 10, fv.Type().Bits())
 		if err != nil {
 			return err
 		}
 		fv.SetInt(n)
 
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		n, err := strconv.ParseUint(raw, 10, 64)
+		n, err := strconv.ParseUint(raw, 10, fv.Type().Bits())
 		if err != nil {
 			return err
 		}
 		fv.SetUint(n)
 
 	case reflect.Float32, reflect.Float64:
-		n, err := strconv.ParseFloat(raw, 64)
+		n, err := strconv.ParseFloat(raw, fv.Type().Bits())
 		if err != nil {
 			return err
 		}

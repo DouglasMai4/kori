@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/douglasmai4/kori"
-	"github.com/go-chi/chi/v5"
 )
 
 type envSuccess[T any] struct {
@@ -27,7 +26,7 @@ func noop(w http.ResponseWriter, r *http.Request) error { return nil }
 func TestDefaults_Precedence(t *testing.T) {
 	s := NewSpec(Config{})
 	s.SetDefaultResponses(map[int]any{500: nil, 401: &createReq{}})
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	g := kori.With(r,
 		s.Responses(map[int]any{401: nil, 403: nil}),
 		s.Security(Require("bearer")),
@@ -63,7 +62,7 @@ func TestDefaults_Precedence(t *testing.T) {
 
 func TestDefaults_GroupsDoNotShareState(t *testing.T) {
 	s := NewSpec(Config{})
-	r := chi.NewRouter()
+	r := http.NewServeMux()
 	base := kori.With(r, s.Responses(map[int]any{401: nil}))
 	_ = kori.With(base, s.Responses(map[int]any{403: nil}))
 	kori.GET(base, "/x", noop, s.Route(RouteConfig{}))
@@ -112,12 +111,55 @@ func TestEnvelope_WrapsSuccessAndErrors(t *testing.T) {
 	}
 }
 
+func TestEnvelope_MapPayload(t *testing.T) {
+	type byKey[T any] struct {
+		Items map[string]T `json:"items"`
+	}
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(byKey[Data]{})
+	s.buildOperation("GET", "/todos", RouteConfig{Responses: map[int]any{200: &todo{}}})
+
+	items, ok := s.reg.schemas["byKey_todo"].Properties["items"].AdditionalProperties.(*Schema)
+	if !ok || items.Ref != "#/components/schemas/todo" {
+		t.Errorf("items value schema = %+v, want $ref to todo", items)
+	}
+}
+
+func TestEnvelope_NullablePayload(t *testing.T) {
+	type maybe[T any] struct {
+		Data *T `json:"data"`
+	}
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(maybe[Data]{})
+	s.buildOperation("GET", "/", RouteConfig{Responses: map[int]any{200: &todo{}}})
+
+	data := s.reg.schemas["maybe_todo"].Properties["data"]
+	if len(data.AnyOf) != 2 || data.AnyOf[0].Ref != "#/components/schemas/todo" || data.AnyOf[1].Type != "null" {
+		t.Errorf("data = %+v, want todo or null", data)
+	}
+}
+
 func TestEnvelope_Raw(t *testing.T) {
 	s := NewSpec(Config{})
 	s.SetSuccessEnvelope(envSuccess[Data]{})
 	op := s.buildOperation("GET", "/health", RouteConfig{Responses: map[int]any{200: Raw(&todo{})}})
 	if got := op.Responses["200"].Content["application/json"].Schema.Ref; got != "#/components/schemas/todo" {
 		t.Errorf("Raw ref = %q, want todo", got)
+	}
+}
+
+func TestEnvelope_RawNil(t *testing.T) {
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(envSuccess[Data]{})
+	s.SetErrorEnvelope(envError{})
+	op := s.buildOperation("GET", "/health", RouteConfig{Responses: map[int]any{200: Raw(nil), 404: Raw(nil), 500: nil}})
+	for _, status := range []string{"200", "404"} {
+		if got := op.Responses[status].Content; got != nil {
+			t.Errorf("%s content = %v, want none", status, got)
+		}
+	}
+	if op.Responses["500"].Content == nil {
+		t.Error("500 declared as nil should keep the error envelope")
 	}
 }
 

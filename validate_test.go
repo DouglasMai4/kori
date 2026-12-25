@@ -1,8 +1,12 @@
 package kori
 
 import (
+	"errors"
+	"math"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -128,25 +132,121 @@ func TestValidationMessages(t *testing.T) {
 	}
 }
 
-func TestValidationMessage_UnknownTagFallsBackToLibraryError(t *testing.T) {
-	type T struct {
-		F string `json:"f" validate:"alpha"`
+func TestValidateStruct_InvalidTagPanics(t *testing.T) {
+	type nested struct {
+		F string `validate:"emial"`
 	}
-	err := validateStruct(&T{F: "123"})
-	he := asHTTPError(t, err)
-	details := he.Details.([]ValidationDetail)
-	if details[0].Message == "" {
-		t.Error("fallback message should not be empty")
-	}
-	if details[0].Tag != "alpha" {
-		t.Errorf("Tag = %q, want alpha", details[0].Tag)
+
+	for name, tc := range map[string]struct {
+		value any
+		want  string
+	}{
+		"unknown rule": {&struct {
+			F string `validate:"omitempty,emial"`
+		}{}, `unknown rule "emial"`},
+		"unknown rule in a nil pointer": {&struct{ N *nested }{}, `on kori.nested.F: unknown rule "emial"`},
+		"unknown rule in an empty slice": {&struct {
+			N []nested `validate:"dive"`
+		}{}, `unknown rule "emial"`},
+		"unknown rule on an interface": {&struct {
+			F any `validate:"emial"`
+		}{}, `unknown rule "emial"`},
+		"unknown alternative": {&struct {
+			F string `validate:"email|emial"`
+		}{}, `unknown rule "emial"`},
+		"space after comma": {&struct {
+			F string `validate:"required, email"`
+		}{}, `unknown rule " email"`},
+		"empty rule": {&struct {
+			F string `validate:"required,"`
+		}{}, "empty rule"},
+		"unsupported type": {&struct {
+			F bool `validate:"min=1"`
+		}{}, `"min" does not support bool`},
+		"unsupported dynamic type": {&struct {
+			F any `validate:"min=1"`
+		}{F: true}, "value of type bool: unsupported type"},
+		"dive on a string": {&struct {
+			F string `validate:"dive"`
+		}{}, `"dive" does not support string`},
+		"bad number": {&struct {
+			F int `validate:"min=abc"`
+		}{}, `"min": strconv.ParseInt: parsing "abc"`},
+		"missing number": {&struct {
+			F int `validate:"min"`
+		}{}, `"min":`},
+		"unexpected parameter": {&struct {
+			F string `validate:"email=x"`
+		}{}, `unexpected parameter "x"`},
+		"unknown sibling": {&struct {
+			F string `validate:"eqfield=Other"`
+		}{}, `unknown field "Other"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				err, _ := recover().(error)
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("panic = %v, want it to contain %q", err, tc.want)
+				}
+			}()
+			_ = validateStruct(tc.value)
+		})
 	}
 }
 
-func TestGetValidator_Singleton(t *testing.T) {
-	first := getValidator()
-	second := getValidator()
-	if first != second {
-		t.Error("getValidator must return the same cached instance")
+func TestValidateStruct_RecursiveTypeAndConcurrency(t *testing.T) {
+	type node struct {
+		Name string `json:"name" validate:"required"`
+		Next *node  `json:"next"`
+	}
+
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			err := validateStruct(&node{Name: "a", Next: &node{}})
+			var he *HTTPError
+			if !errors.As(err, &he) || len(he.Details.([]ValidationDetail)) != 1 {
+				t.Errorf("got %v, want one failure", err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestValidateStruct_NaNFailsLimits(t *testing.T) {
+	err := validateStruct(&struct {
+		F float64 `validate:"max=10"`
+	}{math.NaN()})
+	if err == nil {
+		t.Error("NaN must not satisfy max")
+	}
+}
+
+func TestValidateStruct_FieldNameSkipsDash(t *testing.T) {
+	err := validateStruct(&struct {
+		ID string `json:"-" path:"id" validate:"required"`
+	}{})
+	details := asHTTPError(t, err).Details.([]ValidationDetail)
+	if details[0].Field != "id" {
+		t.Errorf("Field = %q, want id", details[0].Field)
+	}
+}
+
+func TestSetValidator(t *testing.T) {
+	want := errors.New("custom")
+	SetValidator(func(any) error { return want })
+	defer SetValidator(nil)
+
+	type input struct {
+		F string `validate:"unknown_rule"`
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	if err := BindQuery(r, &input{}); err != want {
+		t.Errorf("err = %v, want the custom error", err)
+	}
+
+	SetValidator(nil)
+	if err := BindQuery(r, &struct{}{}); err != nil {
+		t.Errorf("err = %v, want nil with the built-in validator", err)
 	}
 }

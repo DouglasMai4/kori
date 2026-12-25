@@ -11,8 +11,6 @@ import (
 
 	"github.com/douglasmai4/kori"
 	kopenapi "github.com/douglasmai4/kori/openapi"
-	"github.com/go-chi/chi/v5"
-	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
 type Priority string
@@ -107,6 +105,11 @@ func (s *Store) Delete(id int) error {
 	return nil
 }
 
+type TodoList struct {
+	Data  []*Todo `json:"data"`
+	Total int     `json:"total"`
+}
+
 type TodoIDParams struct {
 	ID int `path:"id" validate:"required,min=1" doc:"Todo ID" example:"1"`
 }
@@ -159,16 +162,13 @@ func listTodos(store *Store) kori.Handler {
 			todos = []*Todo{}
 		}
 
-		return kori.JSON(w, http.StatusOK, map[string]any{
-			"data":  todos,
-			"total": len(todos),
-		})
+		return kori.JSON(w, http.StatusOK, TodoList{Data: todos, Total: len(todos)})
 	}
 }
 
 func getTodo(store *Store) kori.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		id, err := strconv.Atoi(chi.URLParam(r, "id"))
+		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			return kori.BadRequest("id must be an integer")
 		}
@@ -193,7 +193,7 @@ func createTodo(store *Store) kori.Handler {
 
 func updateTodo(store *Store) kori.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		id, err := strconv.Atoi(chi.URLParam(r, "id"))
+		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			return kori.BadRequest("id must be an integer")
 		}
@@ -211,7 +211,7 @@ func updateTodo(store *Store) kori.Handler {
 
 func deleteTodo(store *Store) kori.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		id, err := strconv.Atoi(chi.URLParam(r, "id"))
+		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			return kori.BadRequest("id must be an integer")
 		}
@@ -225,7 +225,7 @@ func deleteTodo(store *Store) kori.Handler {
 func apiKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Api-Key") != "secret" {
-			http.Error(w, `{"message":"unauthorized"}`, http.StatusUnauthorized)
+			kori.HandleError(w, r, kori.Unauthorized("unauthorized"))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -240,6 +240,23 @@ func main() {
 	store.Create("Write tests", High)
 	store.Create("Ship Kori v0.2", High)
 
+	mux, _ := newAPI(store)
+
+	log.Info("server started",
+		"addr", ":8080",
+		"docs", "http://localhost:8080/docs",
+		"spec", "http://localhost:8080/openapi.json",
+	)
+
+	if err := http.ListenAndServe(":8080", logRequests(mux)); err != nil {
+		log.Error("server error", "err", err)
+		os.Exit(1)
+	}
+}
+
+// newAPI returns the routes and their documentation, which main_test.go checks
+// against each other.
+func newAPI(store *Store) (*http.ServeMux, *kopenapi.Spec) {
 	spec := kopenapi.NewSpec(kopenapi.Config{
 		Title:       "Todo API",
 		Version:     "1.0.0",
@@ -249,13 +266,11 @@ func main() {
 		},
 	})
 
-	r := chi.NewRouter()
-	r.Use(chimiddleware.Recoverer)
-	r.Use(chimiddleware.Logger)
+	mux := http.NewServeMux()
 
-	kori.GET(r, "/health", health)
+	kori.GET(mux, "/health", health)
 
-	api := kori.Group(r, "/api")
+	api := kori.Group(mux, "/api")
 
 	kori.GET(api, "/todos", listTodos(store),
 		spec.Route(kopenapi.RouteConfig{
@@ -264,7 +279,7 @@ func main() {
 			Tags:        []string{"todos"},
 			Params:      ListTodosParams{},
 			Responses: map[int]any{
-				200: []*Todo{},
+				200: TodoList{},
 				422: kori.HTTPError{},
 			},
 		}),
@@ -290,6 +305,7 @@ func main() {
 			Body:    CreateTodoBody{},
 			Responses: map[int]any{
 				201: Todo{},
+				400: kori.HTTPError{},
 				422: kori.HTTPError{},
 			},
 		}),
@@ -319,24 +335,24 @@ func main() {
 			Params:      TodoIDParams{},
 			Responses: map[int]any{
 				204: nil,
+				400: kori.HTTPError{},
 				401: kori.HTTPError{},
 				404: kori.HTTPError{},
 			},
 		}),
 	)
 
-	r.Get("/openapi.json", spec.JSONHandler())
-	r.Get("/openapi.yaml", spec.YAMLHandler())
-	r.Get("/docs", spec.ScalarHandler("/openapi.json"))
+	mux.Handle("GET /openapi.json", spec.JSONHandler())
+	mux.Handle("GET /openapi.yaml", spec.YAMLHandler())
+	mux.Handle("GET /docs", spec.ScalarHandler("/openapi.json"))
 
-	log.Info("server started",
-		"addr", ":8080",
-		"docs", "http://localhost:8080/docs",
-		"spec", "http://localhost:8080/openapi.json",
-	)
+	return mux, spec
+}
 
-	if err := http.ListenAndServe(":8080", r); err != nil {
-		log.Error("server error", "err", err)
-		os.Exit(1)
-	}
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		slog.Info("request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(start))
+	})
 }

@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/douglasmai4/kori"
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 )
 
 type ChatMessage struct {
@@ -79,11 +77,8 @@ func main() {
 		}
 	}()
 
-	r := chi.NewRouter()
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
-
-	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<!DOCTYPE html>
 <html>
@@ -126,7 +121,7 @@ msgSource.addEventListener("status", (e) => {
 </html>`)
 	})
 
-	r.Get("/events/clock", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /events/clock", func(w http.ResponseWriter, r *http.Request) {
 		stream, err := kori.NewSSEWriter(w)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -149,7 +144,7 @@ msgSource.addEventListener("status", (e) => {
 		}
 	})
 
-	r.Get("/events/chat", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /events/chat", func(w http.ResponseWriter, r *http.Request) {
 		stream, err := kori.NewSSEWriter(w)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -186,7 +181,7 @@ msgSource.addEventListener("status", (e) => {
 		}
 	})
 
-	r.Post("/chat", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /chat", func(w http.ResponseWriter, r *http.Request) {
 		var msg ChatMessage
 		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
 			http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
@@ -205,7 +200,15 @@ msgSource.addEventListener("status", (e) => {
 	}
 
 	log.Printf("SSE demo server starting on :%s", port)
-	if err := http.ListenAndServe(":"+port, r); err != nil {
+	if err := http.ListenAndServe(":"+port, logRequests(mux)); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		log.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(start))
+	})
 }
