@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"cmp"
 	"net/http"
 	"reflect"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/douglasmai4/kori"
 	"github.com/douglasmai4/kori/internal/contract"
+	"github.com/douglasmai4/kori/openapi/internal/drift"
 )
 
 // RouteConfig configures the OpenAPI operation for a route.
@@ -157,10 +159,8 @@ func (s *Spec) buildOperation(method, pattern string, cfg RouteConfig) *Operatio
 			}
 			resp := &Response{Description: desc}
 
-			if schema := s.responseSchema(status, body); schema != nil {
-				resp.Content = map[string]MediaType{
-					"application/json": {Schema: schema},
-				}
+			if mediaType, schema := s.responseContent(status, body); mediaType != "" {
+				resp.Content = map[string]MediaType{mediaType: {Schema: schema}}
 			}
 
 			op.Responses[key] = resp
@@ -185,28 +185,28 @@ func bodyAllowed(method string) bool {
 	return true
 }
 
-// responseSchema resolves the documented body of a response, applying the
-// success and error envelopes configured on the spec. It returns nil when the
-// response has no body.
-func (s *Spec) responseSchema(status int, body any) *Schema {
+// responseContent resolves the documented body of a response, applying the
+// success and error envelopes configured on the spec. The media type is empty
+// when the response has no body, and the schema is nil when only the media type
+// is known.
+func (s *Spec) responseContent(status int, body any) (string, *Schema) {
 	s.mu.RLock()
-	success, errBody := s.successEnvelope, s.errorEnvelope
+	success, failure := s.successEnvelope, s.errorEnvelope
 	s.mu.RUnlock()
 
-	if raw, ok := body.(rawBody); ok {
-		body, success, errBody = raw.v, nil, nil
+	b := unwrapBody(body)
+	if b.raw || b.mediaType != "" && !drift.IsJSON(b.mediaType) {
+		success, failure = envelope{}, envelope{}
 	}
 
-	if body == nil {
-		if status >= 400 && errBody != nil {
-			return s.reg.schemaFor(derefType(reflect.TypeOf(errBody)))
-		}
-		return nil
+	t := derefType(reflect.TypeOf(b.v))
+	switch {
+	case t == nil && status >= 400 && failure.typ != nil:
+		return cmp.Or(b.mediaType, failure.mediaType, jsonMediaType), s.reg.schemaFor(failure.typ)
+	case t == nil:
+		return b.mediaType, nil
+	case success.typ != nil && status >= 200 && status < 300:
+		return cmp.Or(b.mediaType, success.mediaType, jsonMediaType), s.reg.envelopeSchema(success.typ, t)
 	}
-
-	t := derefType(reflect.TypeOf(body))
-	if success != nil && status >= 200 && status < 300 {
-		return s.reg.envelopeSchema(success, t)
-	}
-	return s.reg.schemaFor(t)
+	return cmp.Or(b.mediaType, jsonMediaType), s.reg.schemaFor(t)
 }

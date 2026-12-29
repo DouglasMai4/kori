@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"mime"
 	"net/http"
 	"reflect"
 	"slices"
@@ -99,7 +100,7 @@ func (d *routeDocs) checkParams(binds []contract.Bind, res *drift.Response) []st
 
 func (d *routeDocs) checkBody(binds []contract.Bind) []string {
 	mediaTypes := map[contract.Source]string{
-		contract.JSON:      "application/json",
+		contract.JSON:      jsonMediaType,
 		contract.Form:      formMediaType,
 		contract.Multipart: multipartMediaType,
 	}
@@ -160,8 +161,7 @@ func (d *routeDocs) checkResponse(res *drift.Response) []string {
 		return nil
 	}
 
-	content, hasBody := documented.Content["application/json"]
-	if !hasBody {
+	if len(documented.Content) == 0 {
 		if res.IsJSON() && res.HasBody {
 			p := name + ": documented without a body, handler sends JSON"
 			if res.Status >= 400 && d.cfg.Responses[res.Status] == nil {
@@ -172,30 +172,40 @@ func (d *routeDocs) checkResponse(res *drift.Response) []string {
 		return nil
 	}
 
-	as := documentedAs(d.cfg.Responses[res.Status])
-	if d.cfg.Responses[res.Status] == nil {
-		as = "documented as the error envelope"
+	var mediaType string
+	var content MediaType
+	for mediaType, content = range documented.Content {
 	}
-	switch {
-	case !res.HasBody:
+
+	as := documentedAs(d.cfg.Responses[res.Status])
+	if unwrapBody(d.cfg.Responses[res.Status]).v == nil {
+		as = "documented as the error envelope"
+		if content.Schema == nil {
+			as = "documented"
+		}
+	}
+	if !res.HasBody {
 		return []string{name + ": " + as + ", handler sends no body"}
-	case !res.IsJSON():
+	}
+
+	var problems []string
+	if !sameMediaType(res.ContentType, mediaType) {
 		contentType := res.ContentType
 		if contentType == "" {
 			contentType = "a body without a Content-Type"
 		}
-		return []string{name + ": " + as + " in application/json, handler sends " + contentType}
+		problems = append(problems, name+": "+as+" in "+mediaType+", handler sends "+contentType)
 	}
 
-	if res.Body == nil {
-		return nil
+	if !res.IsJSON() || res.Body == nil || content.Schema == nil || !drift.IsJSON(mediaType) {
+		return problems
 	}
 
 	var v any
 	dec := json.NewDecoder(bytes.NewReader(res.Body))
 	dec.UseNumber()
 	if err := dec.Decode(&v); err != nil || dec.More() {
-		return []string{name + ": body is not a valid JSON document"}
+		return append(problems, name+": body is not a valid JSON document")
 	}
 
 	d.spec.mu.RLock()
@@ -204,10 +214,16 @@ func (d *routeDocs) checkResponse(res *drift.Response) []string {
 
 	check := &valueCheck{reg: &registry{schemas: components}}
 	check.value("", v, sentSchema(content.Schema))
-	if len(check.lines) == 0 {
-		return nil
+	if len(check.lines) > 0 {
+		problems = append(problems, section(name+": "+as, check.lines))
 	}
-	return []string{section(name+": "+as, check.lines)}
+	return problems
+}
+
+func sameMediaType(a, b string) bool {
+	a, _, _ = mime.ParseMediaType(a)
+	b, _, _ = mime.ParseMediaType(b)
+	return a == b
 }
 
 func section(title string, lines []string) string {
@@ -225,8 +241,8 @@ func documentedAs(v any) string {
 	switch b := v.(type) {
 	case encodedBody:
 		v = b.v
-	case rawBody:
-		v = b.v
+	default:
+		v = unwrapBody(v).v
 	}
 	t := derefType(reflect.TypeOf(v))
 	if t == nil {

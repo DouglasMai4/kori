@@ -67,6 +67,9 @@ func bindThen(bind func(*http.Request, any) error, dst any, next kori.Handler) k
 func noContent(w http.ResponseWriter, r *http.Request) error { return kori.NoContent(w) }
 
 func TestCheck(t *testing.T) {
+	type problem struct {
+		Title string `json:"title"`
+	}
 	type wrongType struct {
 		ID    string `json:"id"`
 		Title string `json:"title"`
@@ -197,6 +200,19 @@ func TestCheck(t *testing.T) {
 			handler: bindThen(kori.BindHeader, &tenant{}, noContent),
 			want:    []string{"header X-Tenant: read but not documented"}},
 
+		{name: "documented media type", cfg: openapi.RouteConfig{Responses: map[int]any{200: openapi.ContentType("application/problem+json", problem{})}},
+			handler: sendRaw("application/problem+json; charset=utf-8", `{"title":"a"}`)},
+		{name: "other fields in a documented media type", cfg: openapi.RouteConfig{Responses: map[int]any{200: openapi.ContentType("application/problem+json", problem{})}},
+			handler: sendRaw("application/problem+json", `{"name":"a"}`),
+			want:    []string{"response 200: documented as openapitest_test.problem", "name: sent but not documented"}},
+		{name: "JSON in another media type", cfg: openapi.RouteConfig{Responses: map[int]any{200: problem{}}},
+			handler: sendRaw("application/problem+json", `{"title":"a"}`),
+			want:    []string{"documented as openapitest_test.problem in application/json, handler sends application/problem+json"}},
+		{name: "documented text", cfg: openapi.RouteConfig{Responses: map[int]any{200: openapi.ContentType("text/csv", "")}},
+			handler: sendRaw("text/csv; charset=utf-8", "id,title")},
+		{name: "JSON instead of the documented file", cfg: openapi.RouteConfig{Responses: map[int]any{200: openapi.ContentType("application/pdf", nil)}},
+			handler: sendJSON(200, problem{}),
+			want:    []string{"response 200: documented in application/pdf, handler sends application/json"}},
 		{name: "same body", method: "POST", cfg: openapi.RouteConfig{Body: &createTodo{}, Responses: ok},
 			body: `{"title":"a"}`, handler: bindThen(kori.BindJSON, &createTodo{}, noContent)},
 		{name: "body with other fields", method: "POST", cfg: openapi.RouteConfig{Body: createTodo{}, Responses: ok},

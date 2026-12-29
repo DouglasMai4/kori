@@ -1,7 +1,9 @@
 package openapi
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/douglasmai4/kori"
@@ -108,6 +110,58 @@ func TestEnvelope_WrapsSuccessAndErrors(t *testing.T) {
 	}
 	if list.Properties["success"] == nil {
 		t.Error("envelope should keep its other fields")
+	}
+}
+
+func TestContentType(t *testing.T) {
+	const problemJSON = "application/problem+json"
+
+	s := NewSpec(Config{})
+	s.SetSuccessEnvelope(ContentType("application/vnd.api+json", envSuccess[Data]{}))
+	s.SetErrorEnvelope(ContentType(problemJSON, envError{}))
+	s.SetDefaultResponses(map[int]any{500: nil})
+
+	r := http.NewServeMux()
+	g := kori.With(r, s.Responses(map[int]any{401: ContentType("application/json", nil)}))
+	kori.GET(g, "/", noop, s.Route(RouteConfig{Responses: map[int]any{
+		200: todo{},
+		201: ContentType("application/json", todo{}),
+		202: ContentType("text/csv", ""),
+		203: ContentType("application/hal+json", Raw(todo{})),
+		206: Raw(ContentType("application/pdf", nil)),
+		404: ContentType("text/plain", nil),
+		409: todo{},
+		410: ContentType(problemJSON, todo{}),
+		422: Raw(nil),
+	}}))
+
+	paths, _ := s.published()
+	responses := paths["/"]["get"].Responses
+	for status, want := range map[string]string{
+		"200": "application/vnd.api+json envSuccess_todo",
+		"201": "application/json envSuccess_todo",
+		"202": "text/csv string",
+		"203": "application/hal+json todo",
+		"206": "application/pdf",
+		"401": "application/json envError",
+		"404": "text/plain",
+		"409": "application/json todo",
+		"410": problemJSON + " todo",
+		"422": "",
+		"500": problemJSON + " envError",
+	} {
+		var got string
+		for mediaType, content := range responses[status].Content {
+			got += mediaType
+			if s := content.Schema; s != nil && s.Ref != "" {
+				got += " " + strings.TrimPrefix(s.Ref, "#/components/schemas/")
+			} else if s != nil {
+				got += fmt.Sprint(" ", s.Type)
+			}
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", status, got, want)
+		}
 	}
 }
 
