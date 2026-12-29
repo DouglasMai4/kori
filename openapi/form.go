@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	jsonMediaType      = "application/json"
 	formMediaType      = "application/x-www-form-urlencoded"
 	multipartMediaType = "multipart/form-data"
 )
@@ -34,7 +35,7 @@ func Multipart(body any) any {
 }
 
 func (s *Spec) requestBody(body any) *RequestBody {
-	mediaType, schemaFor := "application/json", s.reg.schemaFor
+	mediaType, schemaFor := jsonMediaType, s.reg.schemaFor
 	if e, ok := body.(encodedBody); ok {
 		body, mediaType, schemaFor = e.v, e.mediaType, s.reg.formSchema
 	}

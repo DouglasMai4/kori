@@ -2,7 +2,6 @@ package openapi
 
 import (
 	"maps"
-	"reflect"
 	"sync"
 )
 
@@ -24,8 +23,8 @@ type Spec struct {
 	globalSecurity  []SecurityRequirement
 
 	defaultResponses map[int]any
-	successEnvelope  reflect.Type
-	errorEnvelope    any
+	successEnvelope  envelope
+	errorEnvelope    envelope
 }
 
 // NewSpec creates a new OpenAPI spec builder.

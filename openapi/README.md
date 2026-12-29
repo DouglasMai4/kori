@@ -237,6 +237,20 @@ doc.SetDefaultResponses(map[int]any{500: nil})
 the same name as the `SuccessResponse[Todo]` generic. Wrap a body in `kopenapi.Raw(...)`
 to skip the envelope, or use `kopenapi.Raw(nil)` for a response without a body, such as a bare `404`.
 
+Bodies are documented as `application/json`. Wrap them in `kopenapi.ContentType` for any other media type,
+in an envelope, in shared responses or in a single route:
+
+```go
+doc.SetErrorEnvelope(kopenapi.ContentType("application/problem+json", Problem{}))
+
+Responses: map[int]any{
+    200: kopenapi.ContentType("text/csv", ""),
+    206: kopenapi.ContentType("application/pdf", nil), // no schema
+}
+```
+
+Envelopes apply only to JSON media types, including the ones that end in `+json`.
+
 The envelope is only documentation. At runtime, write it with a small helper and an error handler:
 
 ```go
@@ -301,7 +315,7 @@ It also works with a server: `httptest.NewServer(openapitest.Check(t, doc, mux))
 |---|---|
 | `Params` | Names, types, and limits of the structs passed to `kori.Bind`, `BindPath`, `BindQuery`, and `BindHeader` |
 | `Body` | Fields, types, and limits of the struct passed to `kori.BindJSON`, `BindForm`, or `BindMultipart` |
-| `Responses` | The status, and the fields and types of the JSON sent, including errors and envelopes |
+| `Responses` | The status, the media type, and the fields and types of the JSON sent, including errors and envelopes |
 
 Types may have different names, as long as they describe the same thing. Responses are compared as sent, so `kori.RawJSON` and direct writes to `w` count too.
 

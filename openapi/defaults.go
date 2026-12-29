@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"cmp"
 	"maps"
 	"reflect"
 
@@ -80,20 +81,51 @@ var dataType = reflect.TypeFor[Data]()
 // A route returning *Todo is then documented as SuccessResponse_Todo.
 // Use Raw to opt a single response out.
 func (s *Spec) SetSuccessEnvelope(template any) {
-	t := derefType(reflect.TypeOf(template))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.successEnvelope = t
+	s.successEnvelope = newEnvelope(template)
 }
 
 // SetErrorEnvelope sets the body documented for 4xx/5xx responses declared
 // with a nil body, e.g. map[int]any{401: nil}. It should match what your
-// kori.ErrorHandler writes.
+// kori.ErrorHandler writes. Wrap it in ContentType if that is not
+// application/json:
+//
+//	doc.SetErrorEnvelope(openapi.ContentType("application/problem+json", Problem{}))
 func (s *Spec) SetErrorEnvelope(body any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.errorEnvelope = body
+	s.errorEnvelope = newEnvelope(body)
 }
+
+type envelope struct {
+	typ       reflect.Type
+	mediaType string
+}
+
+func newEnvelope(template any) envelope {
+	b := unwrapBody(template)
+	return envelope{derefType(reflect.TypeOf(b.v)), b.mediaType}
+}
+
+type typedBody struct {
+	v         any
+	mediaType string
+}
+
+// ContentType documents a response body with a media type other than
+// application/json. It works in every place that takes a response body, and in
+// SetSuccessEnvelope and SetErrorEnvelope.
+//
+//	Responses: map[int]any{
+//	    200: openapi.ContentType("text/csv", ""),
+//	    409: openapi.ContentType("application/problem+json", Problem{}),
+//	}
+//
+// The envelopes apply only to JSON media types, including those that end in
+// +json. A nil body with no envelope documents the media type without a schema,
+// as for files.
+func ContentType(mediaType string, body any) any { return typedBody{body, mediaType} }
 
 type rawBody struct{ v any }
 
@@ -102,6 +134,30 @@ type rawBody struct{ v any }
 //
 //	Responses: map[int]any{200: openapi.Raw(&Health{}), 404: openapi.Raw(nil)}
 func Raw(body any) any { return rawBody{body} }
+
+type responseBody struct {
+	v         any
+	mediaType string // empty if not set
+	raw       bool
+}
+
+// unwrapBody removes ContentType and Raw, which can be combined in any order.
+func unwrapBody(body any) responseBody {
+	var out responseBody
+	for {
+		switch b := body.(type) {
+		case typedBody:
+			out.mediaType = cmp.Or(out.mediaType, b.mediaType)
+			body = b.v
+		case rawBody:
+			out.raw = true
+			body = b.v
+		default:
+			out.v = body
+			return out
+		}
+	}
+}
 
 // withDefaults merges global and route defaults into cfg.
 // Precedence: SetDefaultResponses < group defaults < RouteConfig.
