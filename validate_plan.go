@@ -2,6 +2,7 @@ package kori
 
 import (
 	"cmp"
+	"encoding"
 	"errors"
 	"fmt"
 	"reflect"
@@ -23,7 +24,15 @@ type structPlan struct {
 type fieldPlan struct {
 	index int
 	name  string
+	json  jsonField
 	value *valuePlan
+}
+
+// jsonField is how encoding/json sees a field.
+type jsonField struct {
+	name    string
+	ignored bool
+	inlined bool // embedded, with its fields in the parent object
 }
 
 type valuePlan struct {
@@ -93,12 +102,30 @@ func isNillable(k reflect.Kind) bool {
 
 type validation struct {
 	details []ValidationDetail
+
+	// inJSON reports whether the current value is part of a JSON body, and
+	// pointer is then its JSON Pointer.
+	inJSON  bool
+	pointer []byte
 }
 
 func (r *validation) structFields(v reflect.Value) {
 	for _, f := range planFor(v.Type()).fields {
+		inJSON, parent := r.inJSON, len(r.pointer)
+		r.inJSON = inJSON && !f.json.ignored
+		if r.inJSON && !f.json.inlined {
+			r.push(f.json.name)
+		}
 		r.value(f.name, v.Field(f.index), v, f.value)
+		r.inJSON, r.pointer = inJSON, r.pointer[:parent]
 	}
+}
+
+var pointerEscaper = strings.NewReplacer("~", "~0", "/", "~1")
+
+func (r *validation) push(token string) {
+	r.pointer = append(r.pointer, '/')
+	r.pointer = append(r.pointer, pointerEscaper.Replace(token)...)
 }
 
 func (r *validation) value(name string, v, parent reflect.Value, p *valuePlan) {
@@ -141,14 +168,24 @@ func (r *validation) value(name string, v, parent reflect.Value, p *valuePlan) {
 		})
 		for _, key := range keys {
 			elemName := fmt.Sprintf("%s[%v]", name, key)
+			parentLen := len(r.pointer)
+			if r.inJSON {
+				r.push(jsonKey(key))
+			}
 			if p.keys != nil {
 				r.value(elemName, key, parent, p.keys)
 			}
 			r.value(elemName, x.v.MapIndex(key), parent, p.elem)
+			r.pointer = r.pointer[:parentLen]
 		}
 	case p.dive:
 		for i := range x.v.Len() {
+			parentLen := len(r.pointer)
+			if r.inJSON {
+				r.pointer = strconv.AppendInt(append(r.pointer, '/'), int64(i), 10)
+			}
 			r.value(name+"["+strconv.Itoa(i)+"]", x.v.Index(i), parent, p.elem)
+			r.pointer = r.pointer[:parentLen]
 		}
 	case isNestedStruct(x.v.Type()):
 		r.structFields(x.v)
@@ -156,8 +193,13 @@ func (r *validation) value(name string, v, parent reflect.Value, p *valuePlan) {
 }
 
 func (r *validation) fail(field, tag, param string) {
+	var pointer string
+	if r.inJSON {
+		pointer = string(r.pointer)
+	}
 	r.details = append(r.details, ValidationDetail{
 		Field:   field,
+		Pointer: pointer,
 		Tag:     tag,
 		Param:   param,
 		Message: validationMessage(field, tag, param),
@@ -207,7 +249,7 @@ func (c *compiler) structType(t reflect.Type) error {
 			return &tagError{typ: t, field: f.Name, tag: tag, err: err}
 		}
 		if value != nil {
-			p.fields = append(p.fields, fieldPlan{index: i, name: fieldName(f), value: value})
+			p.fields = append(p.fields, fieldPlan{index: i, name: fieldName(f), json: jsonFieldOf(f), value: value})
 		}
 	}
 	return nil
@@ -340,6 +382,37 @@ func fieldName(f reflect.StructField) string {
 		}
 	}
 	return f.Name
+}
+
+func jsonFieldOf(f reflect.StructField) jsonField {
+	tag := f.Tag.Get("json")
+	name, _, _ := strings.Cut(tag, ",")
+	return jsonField{
+		name:    cmp.Or(name, f.Name),
+		ignored: tag == "-",
+		inlined: f.Anonymous && name == "" && indirect(f.Type).Kind() == reflect.Struct,
+	}
+}
+
+// jsonKey returns the JSON object key of a map key.
+func jsonKey(key reflect.Value) string {
+	if key.Kind() == reflect.String {
+		return key.String()
+	}
+	if key.CanInterface() {
+		if m, ok := key.Interface().(encoding.TextMarshaler); ok {
+			if text, err := m.MarshalText(); err == nil {
+				return string(text)
+			}
+		}
+	}
+	switch {
+	case key.CanInt():
+		return strconv.FormatInt(key.Int(), 10)
+	case key.CanUint():
+		return strconv.FormatUint(key.Uint(), 10)
+	}
+	return fmt.Sprint(key)
 }
 
 func indirect(t reflect.Type) reflect.Type {

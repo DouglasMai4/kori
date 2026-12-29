@@ -80,7 +80,7 @@ func BindJSON(r *http.Request, dst any) error {
 	}
 
 	if r.Body == nil || r.Body == http.NoBody {
-		return validateStruct(dst)
+		return validateJSON(dst)
 	}
 
 	limit := maxBodyBytes.Load()
@@ -96,14 +96,14 @@ func BindJSON(r *http.Request, dst any) error {
 	}
 
 	if len(data) == 0 {
-		return validateStruct(dst)
+		return validateJSON(dst)
 	}
 
 	if err := json.Unmarshal(data, dst); err != nil {
 		return BadRequest("invalid JSON body", err.Error())
 	}
 
-	return validateStruct(dst)
+	return validateJSON(dst)
 }
 
 // Bind decodes path, query, and header params into dst and validates it.

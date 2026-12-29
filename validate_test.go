@@ -1,13 +1,17 @@
 package kori
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestValidateStruct_Passes(t *testing.T) {
@@ -248,5 +252,125 @@ func TestSetValidator(t *testing.T) {
 	SetValidator(nil)
 	if err := BindQuery(r, &struct{}{}); err != nil {
 		t.Errorf("err = %v, want nil with the built-in validator", err)
+	}
+}
+
+type pointerAddress struct {
+	City string `json:"city" validate:"required"`
+}
+
+type PointerBase struct {
+	Owner string `json:"owner" validate:"required"`
+}
+
+type pointerDay struct{ n int }
+
+func (d pointerDay) MarshalText() ([]byte, error) { return fmt.Appendf(nil, "day-%d", d.n), nil }
+
+func (d *pointerDay) UnmarshalText(b []byte) error {
+	_, err := fmt.Sscanf(string(b), "day-%d", &d.n)
+	return err
+}
+
+func TestBindJSON_Pointer(t *testing.T) {
+	type item struct {
+		Quantity int `json:"quantity" validate:"min=1"`
+	}
+
+	cases := map[string]struct {
+		dst  any
+		body string
+		want []string // field and pointer
+	}{
+		"top level": {
+			&struct{ pointerAddress }{}, `{}`, []string{"city /city"},
+		},
+		"list of structs": {
+			&struct {
+				Items []item `json:"items" validate:"dive"`
+			}{}, `{"items":[{"quantity":1},{"quantity":0},{"quantity":0}]}`,
+			[]string{"quantity /items/1/quantity", "quantity /items/2/quantity"},
+		},
+		"list of values": {
+			&struct {
+				Tags []string `json:"tags" validate:"dive,min=2"`
+			}{}, `{"tags":["ok","a"]}`, []string{"tags[1] /tags/1"},
+		},
+		"nested structs": {
+			&struct {
+				Shipping pointerAddress  `json:"shipping"`
+				Billing  *pointerAddress `json:"billing"`
+			}{}, `{"billing":{}}`, []string{"city /shipping/city", "city /billing/city"},
+		},
+		"list in a list": {
+			&struct {
+				Rows [][]item `json:"rows" validate:"dive,dive"`
+			}{}, `{"rows":[[],[{"quantity":1},{}]]}`, []string{"quantity /rows/1/1/quantity"},
+		},
+		"map with escaped keys": {
+			&struct {
+				Stock map[string]item `json:"stock" validate:"dive"`
+			}{}, `{"stock":{"a/b~c":{}}}`, []string{"quantity /stock/a~1b~0c/quantity"},
+		},
+		"map key": {
+			&struct {
+				Stock map[string]int `json:"stock" validate:"dive,keys,min=2,endkeys,min=0"`
+			}{}, `{"stock":{"a":1}}`, []string{"stock[a] /stock/a"},
+		},
+		"map with text keys": {
+			&struct {
+				Days map[pointerDay]item `json:"days" validate:"dive"`
+			}{}, `{"days":{"day-3":{}}}`, []string{"quantity /days/day-3/quantity"},
+		},
+		"map with keys that print differently": {
+			&struct {
+				Months map[time.Month]item `json:"months" validate:"dive"`
+			}{}, `{"months":{"3":{}}}`, []string{"quantity /months/3/quantity"},
+		},
+		"embedded struct": {
+			&struct {
+				PointerBase
+			}{}, `{}`, []string{"owner /owner"},
+		},
+		"embedded struct with a name": {
+			&struct {
+				PointerBase `json:"base"`
+			}{}, `{}`, []string{"owner /base/owner"},
+		},
+		"field without a json tag": {
+			&struct {
+				Page int `query:"page" validate:"min=1"`
+			}{}, `{}`, []string{"page /Page"},
+		},
+		"field outside the json": {
+			&struct {
+				ID    string           `json:"-" path:"id" validate:"required"`
+				Extra []pointerAddress `json:"-" validate:"min=1"`
+				Name  string           `json:"name" validate:"required"`
+			}{}, `{}`, []string{"id ", "Extra ", "name /name"},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := BindJSON(httptest.NewRequest("POST", "/", strings.NewReader(tc.body)), tc.dst)
+			var got []string
+			for _, d := range asHTTPError(t, err).Details.([]ValidationDetail) {
+				got = append(got, d.Field+" "+d.Pointer)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBindQuery_NoPointer(t *testing.T) {
+	err := BindQuery(httptest.NewRequest("GET", "/", nil), &struct {
+		Page int `query:"page" validate:"min=1"`
+	}{})
+	body, _ := json.Marshal(asHTTPError(t, err).Details)
+	if strings.Contains(string(body), "pointer") {
+		t.Errorf("got %s, want no pointer", body)
 	}
 }
