@@ -312,8 +312,8 @@ Validation errors return 422 with per-field details:
 {
   "message": "validation failed",
   "details": [
-    { "field": "email", "tag": "email", "message": "email must be a valid email address" },
-    { "field": "name",  "tag": "min",   "param": "2", "message": "name must be at least 2" }
+    { "field": "email", "pointer": "/email", "tag": "email", "message": "email must be a valid email address" },
+    { "field": "name",  "pointer": "/name",  "tag": "min",   "param": "2", "message": "name must be at least 2" }
   ]
 }
 ```

@@ -21,16 +21,26 @@ func SetValidator(fn func(v any) error) {
 
 // ValidationDetail describes a single field validation error.
 // Returned as Details in the 422 HTTPError response.
+//
+// Field is the name of the field alone. Pointer locates it in the request body
+// as a JSON Pointer (RFC 6901), such as /items/1/quantity. Only BindJSON sets
+// it, and only for fields that are part of the JSON.
 type ValidationDetail struct {
 	Field   string `json:"field"`
+	Pointer string `json:"pointer,omitempty"`
 	Tag     string `json:"tag"`
 	Param   string `json:"param,omitempty"`
 	Message string `json:"message"`
 }
 
-// validateStruct panics if a `validate` tag is invalid, since that is a bug in
+func validateStruct(v any) error { return validate(v, false) }
+
+// validateJSON is validateStruct for values decoded from a JSON body.
+func validateJSON(v any) error { return validate(v, true) }
+
+// validate panics if a `validate` tag is invalid, since that is a bug in
 // the program and ignoring the tag would let bad input through.
-func validateStruct(v any) error {
+func validate(v any, isJSON bool) error {
 	if fn := customValidator.Load(); fn != nil {
 		return (*fn)(v)
 	}
@@ -40,7 +50,7 @@ func validateStruct(v any) error {
 		rv = rv.Elem()
 	}
 
-	var run validation
+	run := validation{inJSON: isJSON}
 	run.structFields(rv)
 
 	if len(run.details) == 0 {
