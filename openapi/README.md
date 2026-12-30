@@ -354,7 +354,9 @@ type Todo struct {
 | `json` | Field name in the schema |
 | `validate` | Enriches schema with `minLength`, `maxLength`, `minItems`, `maxItems`, `minimum`, `maximum`, `format`, `enum` |
 | `doc` | Sets `description` on the schema property |
-| `example` | Sets `example` value (auto-parsed to int/bool when applicable) |
+| `example` | Sets `example`, converted to the type of the field |
+
+Separate the values of a list with commas: `example:"student,teacher"`. Use JSON when a value has a comma, and for maps and lists of structs: `example:"[{\"id\":1}]"`.
 
 ### Validation → schema mapping
 
