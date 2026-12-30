@@ -336,7 +336,7 @@ func applyFieldTags(s *Schema, field reflect.StructField) {
 	}
 
 	if ex := field.Tag.Get("example"); ex != "" {
-		s.Example = parseExampleValue(ex, baseKind(field.Type))
+		s.Example = exampleValue(ex, s, baseKind(field.Type))
 	}
 
 	enrichFromValidate(s, field.Tag.Get("validate"), field.Type)
@@ -692,6 +692,61 @@ func capitalize(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// exampleValue converts an `example` tag to the type documented by s. Lists take
+// comma-separated values or a JSON array, and maps take a JSON object. kind is
+// the kind of the field, used when s has no type.
+func exampleValue(raw string, s *Schema, kind reflect.Kind) any {
+	switch schemaType(s) {
+	case "string":
+		return raw
+	case "integer", "number":
+		return parseExampleValue(raw, reflect.Float64)
+	case "boolean":
+		return parseExampleValue(raw, reflect.Bool)
+	case "object":
+		if isJSON(raw, "{") {
+			return json.RawMessage(raw)
+		}
+		return raw
+	case "array":
+		if isJSON(raw, "[") {
+			return json.RawMessage(raw)
+		}
+		switch schemaType(s.Items) {
+		case "string", "integer", "number", "boolean":
+		default:
+			return raw
+		}
+		values := []any{}
+		for part := range strings.SplitSeq(raw, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				values = append(values, exampleValue(part, s.Items, reflect.Invalid))
+			}
+		}
+		return values
+	}
+	return parseExampleValue(raw, kind)
+}
+
+func isJSON(raw, prefix string) bool {
+	return strings.HasPrefix(strings.TrimSpace(raw), prefix) && json.Valid([]byte(raw))
+}
+
+// schemaType returns the type of s, without the null of nullable schemas, or ""
+// if it has none.
+func schemaType(s *Schema) string {
+	if s == nil {
+		return ""
+	}
+	switch t := s.Type.(type) {
+	case string:
+		return t
+	case []string:
+		return t[0]
+	}
+	return ""
 }
 
 func parseExampleValue(raw string, kind reflect.Kind) any {

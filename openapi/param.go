@@ -66,7 +66,7 @@ func extractParams(dst any, reg *registry) []Parameter {
 				s.Description = doc
 			}
 			if ex := field.Tag.Get("example"); ex != "" {
-				s.Example = parseExampleValue(ex, baseKind(field.Type))
+				s.Example = exampleValue(ex, s, baseKind(field.Type))
 			}
 			enrichFromValidate(s, field.Tag.Get("validate"), field.Type)
 		}
@@ -82,7 +82,7 @@ func extractParams(dst any, reg *registry) []Parameter {
 			p.Description = doc
 		}
 		if ex := field.Tag.Get("example"); ex != "" {
-			p.Example = parseExampleValue(ex, baseKind(field.Type))
+			p.Example = exampleValue(ex, s, baseKind(field.Type))
 		}
 
 		params = append(params, p)
